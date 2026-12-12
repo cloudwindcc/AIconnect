@@ -7,3 +7,6 @@ compatibility_date = "2026-06-21"
 binding = "DB"
 database_name = "3hk-hub"
 database_id = "2f0f55b3-e222-4fc0-934d-c98ac84c57c7"
+
+[env.production.ai]
+binding = "AI"

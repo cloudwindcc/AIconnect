@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { openLocalDatabase } from './sqlite.mjs';
 import { onRequest as workspace } from '../functions/api/workspace.js';
+import { onRequest as analysis } from '../functions/api/analysis.js';
 import { onRequest as inquiry } from '../functions/api/inquiry.js';
 import { onRequest as gate } from '../functions/api/_middleware.js';
 import { onRequestPost as scanCard } from '../functions/api/scan-business-card.js';
@@ -82,6 +83,7 @@ async function route(req, port, env, dist) {
   request.headers.delete('x-forwarded-for');
   const context = { env, request, data: {} };
   if (path === '/api/workspace') return workspace(context);
+  if (path === '/api/analysis') return analysis(context);
   if (path === '/api/inquiry') return inquiry(context);
   if (path === '/api/scan-business-card' && req.method === 'POST') {
     return gate({ ...context, next: () => scanCard(context) });
@@ -99,6 +101,7 @@ export function createServer({ home, dist, ai = {} }) {
   if (!/^[!-~]{32,512}$/.test(key)) throw new Error('请使用至少 32 位的随机工作空间密钥');
   const db = openLocalDatabase(join(home, 'hub.sqlite'));
   const env = {
+    AI: ai.AI,
     DB: db,
     HUB_KEY_HASH: createHash('sha256').update(key).digest('hex'),
     OPENAI_API_KEY: ai.OPENAI_API_KEY,

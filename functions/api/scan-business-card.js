@@ -1,3 +1,4 @@
+import { generate, visionModel } from './_model.js';
 import { checkRateLimit, requireAdmin, handleOptions } from './_shared.js';
 import { verified } from './_gate.js';
 
@@ -70,56 +71,61 @@ export async function onRequestPost({ request, env, data }) {
           ? decoded.startsWith('\x89PNG\r\n\x1a\n')
           : decoded.startsWith('RIFF') && decoded.slice(8, 12) === 'WEBP';
     if (!isImage) return json({ error: '图片内容无效，请重新选择名片照片' }, 400);
-    if (!env.OPENAI_API_KEY) return json({ error: '名片识别尚未配置 AI 密钥，可先手动填写后录入' }, 503);
-
-    const model = env.OPENAI_VISION_MODEL || env.OPENAI_MODEL || 'gpt-4.1-mini';
-    const upstream = await fetch(
-      `${String(env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`,
+    const messages = [
+      { role: 'system', content: PROMPT },
       {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.OPENAI_API_KEY}` },
-        signal: AbortSignal.timeout(45000),
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: PROMPT },
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: '请识别这张名片，返回 card JSON。' },
-                { type: 'image_url', image_url: { url: image, detail: 'high' } },
-              ],
-            },
-          ],
-          response_format: { type: 'json_object' },
-          max_completion_tokens: 2500,
-        }),
+        role: 'user',
+        content: [
+          { type: 'text', text: '请识别这张名片，返回 card JSON。' },
+          { type: 'image_url', image_url: { url: image, detail: 'high' } },
+        ],
       },
-    );
-    if (!upstream.ok) {
-      return json(
-        {
-          error:
-            upstream.status === 429
-              ? '识别服务繁忙，请稍后重试'
-              : '名片识别服务请求失败，请检查后端密钥和图片模型配置',
-        },
-        upstream.status === 429 ? 429 : 502,
-      );
-    }
+    ];
     let payload;
-    try {
-      const result = await upstream.json();
-      const content = result?.choices?.[0]?.message?.content;
-      if (typeof content !== 'string') throw new Error('Missing content');
-      payload = JSON.parse(
-        content
-          .trim()
-          .replace(/^```(?:json)?\s*/i, '')
-          .replace(/\s*```$/, ''),
+    if (env.AI?.run) {
+      payload = await generate(env, messages, visionModel);
+    } else {
+      if (!env.OPENAI_API_KEY) return json({ error: '名片识别尚未配置 AI 密钥，可先手动填写后录入' }, 503);
+
+      const model = env.OPENAI_VISION_MODEL || env.OPENAI_MODEL || 'gpt-4.1-mini';
+      const upstream = await fetch(
+        `${String(env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.OPENAI_API_KEY}` },
+          signal: AbortSignal.timeout(45000),
+          body: JSON.stringify({
+            model,
+            messages,
+            response_format: { type: 'json_object' },
+            max_completion_tokens: 2500,
+          }),
+        },
       );
-    } catch {
-      return json({ error: '识别结果格式无效，请重试或手动填写' }, 502);
+      if (!upstream.ok) {
+        return json(
+          {
+            error:
+              upstream.status === 429
+                ? '识别服务繁忙，请稍后重试'
+                : '名片识别服务请求失败，请检查后端密钥和图片模型配置',
+          },
+          upstream.status === 429 ? 429 : 502,
+        );
+      }
+      try {
+        const result = await upstream.json();
+        const content = result?.choices?.[0]?.message?.content;
+        if (typeof content !== 'string') throw new Error('Missing content');
+        payload = JSON.parse(
+          content
+            .trim()
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/\s*```$/, ''),
+        );
+      } catch {
+        return json({ error: '识别结果格式无效，请重试或手动填写' }, 502);
+      }
     }
     if (!payload?.card || typeof payload.card !== 'object' || Array.isArray(payload.card)) {
       return json({ error: '识别结果缺少名片字段，请重试或手动填写' }, 502);

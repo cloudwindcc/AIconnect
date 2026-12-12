@@ -53,7 +53,7 @@ test(
       rmSync(cwd, { recursive: true, force: true });
     });
     cpSync(join(project, 'functions'), join(cwd, 'functions'), { recursive: true });
-    cpSync(join(project, 'src/domain/review.js'), join(cwd, 'src/domain/review.js'));
+    cpSync(join(project, 'src/domain'), join(cwd, 'src/domain'), { recursive: true });
     cpSync(join(project, 'migrations/0002_workspace.sql'), join(cwd, 'init.sql'));
     mkdirSync(join(cwd, 'dist'));
     writeFileSync(join(cwd, 'dist/index.html'), '<p>Test</p>');
@@ -122,7 +122,7 @@ test(
       await delay(150);
     }
     assert.ok(ready, 'Pages did not start. ' + logs.slice(-1000));
-    for (const path of ['workspace', 'companies', 'reports', 'export', 'scan-business-card']) {
+    for (const path of ['workspace', 'companies', 'reports', 'export', 'scan-business-card', 'analysis']) {
       const res = await request('/api/' + path);
       assert.equal(res.status, 401, path);
     }

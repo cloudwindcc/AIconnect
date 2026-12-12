@@ -11,7 +11,7 @@ node -e "require('fs').writeFileSync('.private/key',require('crypto').randomByte
 npm start
 ```
 
-使用 http://127.0.0.1:4763/#workspace 。在 Mac 选择文件时用 Command+Shift+G 输入密钥文件绝对路径。请将密钥另存到密码管理器。文件系统权限保护本机副本，快照本身没有加密。
+打开 http://127.0.0.1:4763/#workspace ，输入或粘贴 `.private/key` 内的密钥并按回车。请将密钥另存到密码管理器。文件系统权限保护本机副本，快照本身没有加密。
 
 ## Cloudflare Pages
 
@@ -19,7 +19,7 @@ npm start
 
 生产环境通过 Pages 加密变量 `HUB_KEY_HASH` 设置随机密钥去首尾空白后的 SHA-256 小写十六进制摘要。不要把密钥本身放在构建变量、Git、命令参数、URL 或日志中。更新摘要后需重新部署。另一种方式是配置 `ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`、`ADMIN_EMAILS` 并对工作空间启用 Cloudflare Access。如采用单一 Access 登录，移除密钥摘要。未明确授权时默认拒绝。
 
-名片识别可选配置 `OPENAI_API_KEY` 和支持图片输入的 `OPENAI_VISION_MODEL`。只允许受信任的服务端模型地址。语音可使用浏览器提供的听写服务。
+正式环境在 `wrangler.toml` 的 `[env.production.ai]` 中绑定 Workers AI，名称为 `AI`。文本分析使用 GLM-4.7-Flash，名片识别使用 Gemma 4。模型只在主动触发时调用，用量计入所属 Cloudflare 账户。Pages 预览和独立 Node 服务默认不启用生成式分析，本地搜索、规则匹配、手动录入仍可使用。未绑定 Workers AI 时名片识别可选配置 `OPENAI_API_KEY` 和 `OPENAI_VISION_MODEL`。只允许受信任的服务端模型地址。
 
 ## 迁移、恢复、验证
 

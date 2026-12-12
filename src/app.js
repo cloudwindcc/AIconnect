@@ -19,6 +19,7 @@ import { search, suggestMatches, parseNote, brief } from './domain/assistant.js'
 import { fields, field, extract, info, titleFor } from './forms.js';
 import { icon, btn, tag, blank, avatar, section, logo, landing, starMap } from './ui.js';
 import { mountGraph } from './graph.js';
+import { assistantView, createAnalyst } from './analysis.js';
 
 const $ = (s) => document.querySelector(s),
   app = $('#app'),
@@ -43,6 +44,7 @@ const quick = (t, label = '新增' + titleFor(t), cls = 'primary', id = '') =>
 const go = (t, label = '查看全部') => btn('go', label, 'ChevronRight', 'link reverse', t);
 const detailBtn = (t, r, txt) => btn('view', txt || display(r), 'ArrowUpRight', 'link reverse', r.id, t);
 const close = () => panel.close();
+const analyst = createAnalyst({ request, modal, editor, panel, revision: () => snapshot.revision });
 let key = '',
   snapshot = null,
   data = empty(),
@@ -88,7 +90,7 @@ function modal(title, html, submit, wide = false) {
     const b = e.submitter;
     if (b) b.disabled = true;
     try {
-      await submit(e.target);
+      await submit(e.target, b);
     } catch (e) {
       warn(e.message);
     } finally {
@@ -100,15 +102,19 @@ function modal(title, html, submit, wide = false) {
 }
 const submit = (label = '保存') =>
   `<div class="actions">${btn('close', '取消')}<button type="submit" class="primary">${h(label)}</button></div>`;
-async function request(path, body) {
+async function request(path, body, signal, token) {
+  const timeout = AbortSignal.timeout(path === 'analysis' ? 46000 : 25000);
   const res = await fetch('/api/' + path, {
     method: body ? 'POST' : 'GET',
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
-    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    headers: {
+      ...(token ? { Authorization: 'Bearer ' + token } : authHeaders()),
+      'Content-Type': 'application/json',
+    },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(25000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   const result = await res.json().catch(() => null);
   if (!res.ok || !result)
@@ -143,6 +149,7 @@ async function save(changes, message = '已保存') {
   }
 }
 function lock() {
+  analyst.cancel(true);
   releaseGraph?.();
   releaseGraph = null;
   session++;
@@ -159,14 +166,16 @@ function lock() {
   app.innerHTML = landing();
   document.title = '3HK Hub · 人脉与商务协作';
 }
-async function unlock(token) {
-  key = token.trim();
-  try {
-    update(await request('workspace'));
-  } catch (e) {
-    key = '';
-    throw e;
-  }
+async function unlock(form) {
+  const input = form.elements.key;
+  const token = input.value.trim();
+  if (!/^[!-~]{32,512}$/.test(token)) throw Error('请输入完整的工作空间密钥。');
+  const started = session;
+  const state = await request('workspace', undefined, undefined, token);
+  if (!form.isConnected || !panel.open || session !== started) return;
+  update(state);
+  input.value = '';
+  key = token;
   session++;
   close();
   panel.innerHTML = '';
@@ -174,19 +183,22 @@ async function unlock(token) {
 }
 function login() {
   modal(
-    '私人工作空间',
-    `<div class="auth"><div class="secure">${icon('ShieldCheck', 24)}仅限本人访问</div>
- <label><span>工作空间密钥</span><input type="password" name="key" placeholder="粘贴密钥或选择本机密钥文件" autocomplete="off"></label>
- <label class="filepick">${icon('FolderKey')}选择密钥文件<input type="file" name="file" hidden></label>
- <p>密钥只在当前页面使用。刷新页面或锁定后需重新验证。</p></div>${submit('解锁工作空间')}`,
-    async (f) => unlock(f.elements.key.value),
+    '登录私人工作空间',
+    `<div class="key-login"><input name="key" type="password" autocomplete="current-password" required
+    aria-label="工作空间密钥" placeholder="输入或粘贴密钥" maxlength="512" autofocus autocapitalize="none" spellcheck="false" enterkeyhint="go">
+    <button class="primary" type="submit">登录${icon('ArrowRight')}</button></div>`,
+    unlock,
   );
-  panel.querySelector('[name=file]').onchange = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (file.size > 520) return warn('请选择正确的密钥文件');
-    panel.querySelector('[name=key]').value = (await file.text()).trim();
-  };
+  panel.className = 'key-dialog';
+  const input = panel.querySelector('[name=key]');
+  input.focus();
+  panel.addEventListener(
+    'close',
+    () => {
+      input.value = '';
+    },
+    { once: true },
+  );
 }
 function inquiry(kind) {
   const specs = [
@@ -219,6 +231,7 @@ const pending = () =>
     .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
 const live = () => data.deals.filter((d) => !['已结项', '暂停', '未成交'].includes(d.stage));
 function render() {
+  analyst.cancel(true);
   releaseGraph?.();
   releaseGraph = null;
   const button = (k) => {
@@ -249,13 +262,14 @@ function render() {
   renderView();
 }
 function headActions() {
+  if (page === 'matches') return btn('priority-ai', 'AI 排优先级', 'Sparkles', 'primary');
   if (['contacts', 'companies', 'needs', 'resources', 'tasks', 'deals'].includes(page)) return quick(page);
   if (page === 'finance') return quick('engagements') + quick('payments', '登记收款', 'light');
   if (page === 'graph') return quick('relationships') + quick('affiliations', '新增任职', 'light');
   if (page === 'home')
     return (
       btn('review', '经营复盘', 'TrendingUp', 'light') +
-      btn('go', '查看关系图谱', 'Network', 'light', 'graph')
+      btn('priority-ai', 'AI 排优先级', 'Sparkles', 'primary')
     );
   return '';
 }
@@ -264,8 +278,14 @@ function renderView() {
   if (page === 'graph') return (releaseGraph = mountGraph(view, data, matches, (t, id) => details(t, id)));
   if (page === 'home') view.innerHTML = home();
   else if (page === 'settings') view.innerHTML = settings();
-  else if (page === 'assistant') view.innerHTML = assistant();
-  else if (page === 'matches') view.innerHTML = opportunities();
+  else if (page === 'assistant') {
+    view.innerHTML = assistantView(query, answers(query));
+    $('#question-form').onsubmit = (e) => {
+      e.preventDefault();
+      analyst.ask();
+    };
+    $('#context').onchange = analyst.resetQuestion;
+  } else if (page === 'matches') view.innerHTML = opportunities();
   else if (page === 'finance') view.innerHTML = finance();
   else view.innerHTML = directory();
 }
@@ -526,11 +546,7 @@ function settings() {
       ),
   );
   return `<div class="columns"><div>${section('私有数据与备份', `<p>完整 JSON 包含原文、联系方式、关系和收支。Excel 用于整理人脉和供需。请将文件保存到受保护的位置。</p><div class="row wrap">${btn('backup', '完整备份', 'Download', 'primary')}${btn('sheet', '导出 Excel', 'Download', 'light')}${btn('restore', '预览导入', 'Upload', 'light')}</div><p class="note">支持 JSON、XLSX。仅在预览后确认写入。不会自动删除现有记录。</p>`)}${section('已归档', archived.join(''))}</div>
- <div>${section('访问与隐私', `<p>工作空间版本 ${snapshot.revision} · ${location.hostname === '127.0.0.1' ? '本机独立副本' : '云端私有库'}</p><p>查询、录入解析与推荐均在浏览器中运行。只有主动选择名片识别才会上传图片到已配置的模型服务。语音输入使用设备的语音服务。</p>${btn('lock', '锁定工作空间', 'LockKeyhole', 'light')}`)}</div></div>`;
-}
-function assistant() {
-  const questions = ['我有哪些未完成的承诺？', '谁有海外营销资源？', '帮我找半导体行业的人'];
-  return `<section class="box ask"><div class="row">${icon('Sparkles', 25)}<h3>查询人脉、资源或待办</h3></div><p>用已记录的信息查找线索，点击联系人可查看会前简报。</p><input id="ask" type="search" placeholder="例如，谁能帮助拓展海外市场？" value="${h(query)}"><div class="row wrap">${questions.map((q) => btn('prompt', q, '', 'light', q)).join('')}</div></section><section class="box" id="answers">${answers(query)}</section>`;
+ <div>${section('访问与隐私', `<p>工作空间版本 ${snapshot.revision} · ${location.hostname === '127.0.0.1' ? '本机独立副本' : '云端私有库'}</p><p>输入时本地搜索。点击 AI 分析、会前准备或排优先级时，Cloudflare Workers AI 会处理问题与相关档案的精选业务字段，包括姓名、机构和供需。不会读取私人原文、联系方式字段及收支明细。取消引用人脉库可只分析问题。</p><p>AI 提取会提交所填会面文字，名片识别会提交所选图片。语音输入由设备的语音服务处理。请核对建议，确认保存后才会写入资料。</p>${btn('lock', '锁定工作空间', 'LockKeyhole', 'light')}`)}</div></div>`;
 }
 function answers(q) {
   if (!q.trim()) return blank('输入关键词或问题开始查询');
@@ -567,6 +583,7 @@ function details(t, id) {
     ),
   );
   const body = `<div class="row wrap">${btn('edit', '编辑', 'Pencil', 'light', id, t)}${person || co ? btn('brief', '会前简报', 'Sparkles', 'primary', id, t) + btn('draft', '联系草稿', 'MessageCircle', 'light', id, t) : ''}${project ? btn('report', '项目简报', 'FileText', 'primary', id) : ''}${btn('archive', '归档', 'Archive', 'quiet', id, t)}</div>
+ ${(person || co) && !r.noContact && r.cadence !== '暂停' ? `<div class="ai-entry">${btn('profile-ai', 'AI 会前准备', 'Sparkles', 'light', id, t)}<small>用相关档案生成会面建议</small></div>` : ''}
  ${r.possibleDuplicateId ? `<p class="note">可能与 ${h(name(r.possibleDuplicateId))} 重复，核实前分开保留。</p>` : ''}
  ${t === 'introductions' ? `<p>${tag(canIntroduce(r, current()) ? '本次授权有效' : '请勿披露联系方式', canIntroduce(r, current()) ? 'mint' : 'gold')}</p>` : ''}
  <dl>${info(t, r, name)}</dl>${r.cardNotes ? `<p>${h(r.cardNotes)}</p>` : ''}
@@ -650,6 +667,7 @@ function matchDetail(m) {
  <div class="row wrap">资源方联系人　${contacts(r.ownerId)}</div>
  <ul>${m.reasons.map((s) => `<li>${h(s)}</li>`).join('')}</ul>
  <h3>可评估的服务</h3><p>${h(m.service)}</p><h3>核实与跟进</h3><p>${h(m.nextStep)}</p>
+ <div class="ai-entry">${btn('match-ai', 'AI 商机研判', 'Sparkles', 'light', m.id)}<small>用这组供需分析可行性和风险</small></div>
  <p class="note">双方尚未授权本次引荐。${m.restricted ? '请先核实监管要求和业务资质，当前仅可记录复核任务。' : ''}</p>
  <div class="actions">${btn('ignore', '忽略', '', 'quiet', m.id)}${btn('follow', '创建待办', 'Plus', 'light', m.id)}${m.restricted ? '' : btn('convert', '确认立项', 'BriefcaseBusiness', 'primary', m.id)}</div>`,
   );
@@ -772,11 +790,16 @@ function quickNote() {
     '快速记录',
     `<label><span>记录一次见面、一个需求或一项承诺</span><textarea name="note" rows="5" required placeholder="今天见了王总，想寻找海外经销商。我答应周五前回复。"></textarea></label>
  <div class="row wrap">${btn('voice', '语音输入', 'Mic', 'light')}${btn('scan', '名片扫描', 'ScanLine', 'light')}</div>
- <p class="note">文字在浏览器本地解析。语音输入由设备的语音服务处理。</p>${submit('解析并核对')}`,
-    async (f) => {
+ <p class="note">本地解析不调用模型。选择 AI 提取会将这段文字交由 Cloudflare Workers AI 处理。语音输入由设备提供。</p>
+ <div class="actions"><button type="submit" class="light">本地解析</button><button type="submit" name="ai" class="primary">${icon('Sparkles')}AI 提取并核对</button></div>`,
+    async (f, submitter) => {
       const note = f.elements.note.value.trim();
-      const v = parseNote(note),
+      if (!note) throw Error('请先填写会面记录。');
+      const useAI = submitter?.name === 'ai';
+      const v = useAI ? (await request('analysis', { mode: 'note', question: note })).draft : parseNote(note),
         same = data.contacts.filter((c) => c.name === v.name);
+      if (!panel.open || !f.isConnected || !snapshot) return;
+      if (f.elements.note.value.trim() !== note) throw Error('记录已修改，请重新提取。');
       const specs = [
         'ownerId:关联已有对象:@party',
         'name:新联系人姓名',
@@ -1008,6 +1031,12 @@ async function action({ act, id, table: t }) {
       return lock();
     case 'menu':
       return $('#side').classList.toggle('open');
+    case 'priority-ai':
+      return analyst.analyze({ mode: 'priority' });
+    case 'profile-ai':
+      return analyst.analyze({ mode: 'profile', id, table: t });
+    case 'match-ai':
+      return analyst.analyze({ mode: 'match', id });
     case 'scan':
       close();
       return scanner.open();
@@ -1148,6 +1177,7 @@ async function action({ act, id, table: t }) {
       goto('assistant');
       return $('#ask').focus();
     case 'prompt':
+      analyst.cancel(true);
       query = id;
       $('#ask').value = id;
       $('#answers').innerHTML = answers(query);
@@ -1177,6 +1207,7 @@ document.addEventListener('input', (e) => {
     $('#count').textContent = n;
   }
   if (e.target.id === 'ask') {
+    analyst.resetQuestion();
     $('#answers').innerHTML = answers(e.target.value);
     query = e.target.value;
   }
@@ -1189,5 +1220,13 @@ document.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('pagehide', lock);
+panel.addEventListener('close', () => {
+  if (panel.open) return;
+  if (panel.querySelector('#ai-panel')) analyst.cancel();
+  panel.replaceChildren();
+});
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#workspace' && !snapshot && !panel.open) login();
+});
 lock();
 if (location.hash === '#workspace') login();

@@ -72,7 +72,7 @@ test('public inquiry stays private, explicit lock, empty workspace, quick captur
     '[name=note]',
     '广州工业自动化公司的陈总想找泰国经销商，市场预算60万元，我答应周三前回复。',
   );
-  await submit(page);
+  await page.getByText('本地解析', { exact: true }).click();
   await expect(page.locator('[name=budget]')).toHaveValue('600000');
   await submit(page);
   await expect(page.locator('.task')).toBeVisible();
@@ -202,4 +202,78 @@ test('dashboard, graph, search, matching, project and receipt', async ({ site, p
   const file = page.waitForEvent('download', { timeout: 6000 });
   await page.locator('[data-act=sheet]').click();
   expect((await file).suggestedFilename()).toContain('.xlsx');
+});
+
+test('one-key login and opt-in generation with sources, task drafts, and lock', async ({
+  page,
+  site,
+}, info) => {
+  await site.api([
+    { table: 'contacts', record: { id: 'contact', name: '样例顾问' } },
+    { table: 'resources', record: { id: 'offer', name: '样例营销服务', ownerId: 'contact' } },
+  ]);
+  const calls = [];
+  await page.route('**/api/analysis', async (route) => {
+    const body = route.request().postDataJSON();
+    calls.push(body.mode);
+    if (body.mode === 'note')
+      return route.fulfill({ json: { draft: { name: '样例顾问', need: '渠道验证' } } });
+    await route.fulfill({
+      json: {
+        model: '@cf/test/model',
+        count: body.mode === 'standalone' ? 0 : 1,
+        summary: '先验证营销需求，再确定合作方式。',
+        ideas: [
+          {
+            title: '海外营销试点',
+            why: '有营销资源线索',
+            verify: '需确认交付区域。',
+            action: '准备需求访谈',
+            refs:
+              body.mode === 'standalone'
+                ? []
+                : [{ id: 'offer', table: 'resources', label: '样例营销服务', ownerId: 'contact' }],
+          },
+        ],
+      },
+    });
+  });
+  await page.goto(site.url + '/#workspace');
+  await expect(page.locator('[name=key]')).toBeFocused();
+  await expect(page.locator('#panel input')).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath('signin.png') });
+  await page.locator('[name=key]').fill('x'.repeat(64));
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#error')).toContainText('密钥');
+  await page.locator('[name=key]').fill(site.key);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.heading')).toContainText('今日工作台');
+  await page.locator('[data-act=priority-ai]').click();
+  await expect(page.locator('#ai-panel')).toContainText('海外营销试点');
+  await page.keyboard.press('Escape');
+  await go(page, 'assistant');
+  await page.fill('#ask', '海外营销');
+  expect(calls).toEqual(['priority']);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#ai-answer')).toContainText('样例营销服务');
+  await fits(page);
+  await page.screenshot({ path: info.outputPath('analysis.png'), fullPage: true });
+  await page.locator('[data-act=ai-task]').click();
+  await expect(page.locator('#panel [name=ownerId]')).toHaveValue('contact');
+  expect((await site.api()).tasks).toHaveLength(0);
+  await page.keyboard.press('Escape');
+  await page.locator('#context').uncheck();
+  await expect(page.locator('#ai-answer')).not.toBeVisible();
+  await page.click('#generate');
+  await expect(page.locator('#ai-answer')).toContainText('仅本次问题');
+  await page.locator('.top [data-act=quick]').click();
+  await page.fill('[name=note]', '样例顾问需要渠道验证');
+  await page.click('button[name=ai]');
+  await expect(page.locator('[name=need]')).toHaveValue('渠道验证');
+  await page.keyboard.press('Escape');
+  expect(calls).toEqual(['priority', 'query', 'standalone', 'note']);
+  await go(page, 'settings');
+  await page.locator('#view [data-act=lock]').click();
+  expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+  await expect(page.locator('body')).not.toContainText('营销试点');
 });
