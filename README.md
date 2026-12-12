@@ -1,176 +1,47 @@
-# 3HK Hub
+# 3HK Hub / AIconnect 2.0
 
-3HK Hub is an AI opportunity network for identifying Hub Nodes, Bridge Paths, Trust Edges, and high-value Opportunity Signals.
+一个单人使用的中文商务工作空间。公开首页只接受合作来询。点击「私人工作空间」或进入 `/#workspace`，用本人密钥或配置好的 Cloudflare Access 身份解锁。页面刷新或锁定后需要重新验证。
 
-Production domain: `https://hub.3hk.xyz/`
+## 日常工作
 
-## Overview
+- 在「今日」查看承诺、待办、回访、推荐匹配及经营复盘。日期使用香港时间。
+- 「快速记录」从会面笔记提取待确认字段。支持系统语音输入。名片文字识别需单独配置模型，手动录入可以独立使用。
+- 人与机构通过任职关联。关系图谱使用实线表示已记录的关系，用虚线表示尚待核实的供需候选。图谱支持拖动、缩放、搜索与路径查询。
+- 「AI 助理」使用浏览器中的中文分词、行业词典和结构化记录查询。简报、草稿、匹配均在本机生成。系统不自动向联系人发送信息。
+- 匹配分表示证据覆盖度。需合规复核的候选只允许创建核实任务。正常候选经本人确认才能立项。拒绝、暂停、失效的线索不参与推荐。
+- 「商机」记录阶段和引荐授权。「收入」按收费委托的币种汇总已验收应收、回款、退款、分成和成本。项目简报可下载。
+- 「设置」提供完整 JSON 快照和 Excel 名录。导入先预览再原子写入，导入不会自动删除未出现在文件内的记录。归档可恢复。
 
-3HK Hub turns companies, advisors, needs, resources, and business opportunities into a computable network. It is designed for cross-border capital, industrial collaboration, and advisor-led deal discovery.
+## 运行
 
-The product is no longer a browser-only demo. This repo now targets Cloudflare Pages, Pages Functions, D1, and Cloudflare Access.
+需要 Node.js 24 及 npm。安装与生产设置见 [部署与备份](IMPLEMENTATION_STEPS.md)。
 
-## Product Capabilities
-
-- Rebranded product experience: **3HK Hub｜AI Opportunity Network**.
-- Complex-network concepts embedded in the UX: Hub Node, Bridge Path, Trust Edge, and Opportunity Signal.
-- Interactive opportunity graph with a light network-map style, compact nodes, short company labels, and thin low-noise relationship lines.
-- Hub metrics computed from the current graph: `hubScore`, `degree`, `bridgeScore`, and `expectedValueRank`.
-- Rule engine scoring with production-friendly weights:
-  - Demand-Resource Match
-  - Industry Affinity
-  - Cross-Border Bridge
-  - Scale Fit
-  - Advisor Influence
-- AI analysis through a backend proxy only. Frontend browser-direct API keys are intentionally removed.
-- Public read-only visitor mode, email visitor registration, and Cloudflare Access protected admin mode.
-- Import/export support for JSON and Excel data.
-- Report generation and local Word download for opportunity analysis.
-
-## Architecture
-
-```text
-Vanilla JS + Vite
-Cloudflare Pages
-Cloudflare Pages Functions
-Cloudflare D1
-Cloudflare Access
-OpenAI-compatible backend proxy
-```
-
-Important paths:
-
-- `index.html` - application shell and dialogs.
-- `src/app.js` - main vanilla JS app, graph rendering, matching, import/export, and UI state.
-- `src/domain/metrics.js` - graph metrics, Hub Score, node sizing helpers, and link scale helpers.
-- `src/security/html.js` - HTML escaping helpers.
-- `src/api/client.js` - browser API client.
-- `functions/api/*` - Cloudflare Pages Functions APIs.
-- `migrations/0001_initial.sql` - D1 schema.
-- `_headers` - Cloudflare Pages security headers.
-- `_redirects` - production domain redirect placeholder.
-
-## Local Development
-
-Install dependencies:
-
-```powershell
-npm install
-```
-
-Run the Vite preview/dev server:
-
-```powershell
-npm run dev
-```
-
-Open:
-
-```text
-http://127.0.0.1:5173/
-```
-
-In plain Vite mode, `/api/*` Cloudflare Functions are not available. The frontend falls back to local demo data and local visitor-session behavior.
-
-## Cloudflare Functions + D1 Local Preview
-
-Create and initialize a local D1 database:
-
-```powershell
-npx wrangler d1 create 3hk-hub
-npx wrangler d1 execute 3hk-hub --local --file migrations/0001_initial.sql
-```
-
-Build the app:
-
-```powershell
+```sh
+npm ci
 npm run build
+npm start
 ```
 
-Run Pages Functions locally:
+只在 `127.0.0.1:4763` 运行本地私库。静态预览和 Vite 不能代替工作空间服务。本机和云端为独立数据库，选择一个作为日常主库，避免双向修改。
 
-```powershell
-npx wrangler pages dev dist --d1 DB=3hk-hub
-```
+## 数据边界
 
-Copy `.dev.vars.example` to `.dev.vars` for local model configuration.
+所有私人资料、快照和密钥仅存放在 Git 忽略的 `.private/` 目录或授权 D1。不要提交资料、密钥、真实测试截图或含个人数据的表格。不要使用开发服务器托管私有目录。V2 的记录按集合和永久标识保存，旧版模拟库与旧版估值不会自动导入。
 
-## Cloudflare Production Setup
+- `GET /api/workspace` 返回授权用户的 `{data,revision}`。
+- `POST /api/workspace` 接受 `{revision,changes:[{table,record}]}`。陈旧版本返回 409，重新核对后再保存。
+- `POST /api/inquiry` 只接收 `name,contact,kind,notes`，仅返回受理状态。
+- `POST /api/scan-business-card` 仅在本人确认上传时由服务端调用图像模型。
 
-1. Create a Cloudflare D1 database named `3hk-hub`.
-2. Replace the placeholder `database_id` in `wrangler.toml`.
-3. Apply `migrations/0001_initial.sql`.
-4. Add Pages environment variables and secrets:
-   - `OPENAI_API_KEY`
-   - `OPENAI_MODEL`, optional, default `gpt-4.1-mini`
-   - `OPENAI_BASE_URL`, optional, default `https://api.openai.com/v1`
-   - `ADMIN_EMAILS`, comma-separated Cloudflare Access admin emails
-5. Configure Cloudflare Access for admin users.
-6. Add the Pages custom domain:
+## 测试
 
-```text
-hub.3hk.xyz
-```
-
-Visitor email registration is read-only and does not grant admin rights. Admin writes require Cloudflare Access identity.
-
-## API Surface
-
-- `GET /api/session`
-- `POST /api/register`
-- `GET/POST/PUT/DELETE /api/companies`
-- `GET/POST/PUT/DELETE /api/advisors`
-- `GET/POST/PUT/DELETE /api/opportunities`
-- `POST /api/import`
-- `GET /api/export`
-- `GET/PUT /api/config`
-- `POST /api/analyze-opportunities`
-- `POST /api/scan-business-card` (admin only)
-- `POST /api/reports`
-- `GET /api/reports`
-
-## Data Model
-
-D1 tables:
-
-- `companies`
-- `advisors`
-- `opportunities`
-- `reports`
-- `rule_config`
-- `visitors`
-- `visitor_sessions`
-- `audit_log`
-
-Money values are stored as RMB yuan integers. Probability and confidence values are stored as `0-1` decimals. IDs are stable strings.
-
-## Validation
-
-Run:
-
-```powershell
+```sh
 npm test
+npm run test:cards
+npm run test:server
+npm run test:cloudflare
 npm run build
 npm run test:e2e
 ```
 
-The test suite covers:
-
-- Hub metrics and graph scale helpers.
-- HTML escaping.
-- API shared validation helpers.
-- Browser smoke test for graph rendering, product guide modal, and visitor registration flow.
-
-## Deployment Notes
-
-### 名片扫描录入
-
-管理员进入“Hub Signal 录入”，点击“名片扫描”，拍摄或上传 JPG、PNG、WebP 图片（单张不超过 10 MB）。点击“识别名片”提取姓名、职务、机构、电话、邮箱、网址、地址和原文，核对修改后录入公司或顾问数据库。公司需填写公司名称，顾问需填写姓名。自动识别需要后端 `OPENAI_API_KEY`；可选 `OPENAI_VISION_MODEL` 未设置时沿用 `OPENAI_MODEL`，默认 `gpt-4.1-mini`。模型服务需支持 [图片输入](https://developers.openai.com/api/docs/guides/images-vision)。
-
-图片先在浏览器缩放压缩，点击识别后发送给 AI 服务；数据库只保存核对后的字段。录入通过已有管理员认证和公司 / 顾问写入 API 保存到 D1。识别失败可手动填写；写入失败会保留表单供重试。重复公司名称，或重复顾问姓名与机构时，需确认后更新非空的名片字段。每条公司记录维护一位主要联系人，访客界面隐藏名片联系方式。
-
-名片字段可在数据库编辑和节点详情查看，并随 Excel / JSON 导入导出。扫描时保留现有机会池；未提供的收入、需求和资源保持空缺，可在编辑时补充并重新匹配。
-
-验证命令：`npm run test:cards`、`npm run test:cards:browser`（本机 Chrome 或指定 `CHROME_PATH`）。浏览器验证使用本地测试服务，不会调用外部 AI。
-
-The repo prepares `hub.3hk.xyz`, security headers, Cloudflare Functions, and D1 schema. The final custom-domain binding still needs to be completed in the Cloudflare dashboard or through the account-level API.
+浏览器测试优先使用 `CHROME_PATH` 或 Mac 的 Chrome，否则使用 Playwright Chromium。测试使用独立临时库、随机密钥与模拟名片。

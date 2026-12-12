@@ -1,74 +1,31 @@
-# 3HK Hub 生产部署与初始化步骤
+# 3HK Hub 2.0 部署与备份
 
-## 1. 创建 Cloudflare 资源
+## 本地工作空间
 
-```powershell
-npx wrangler d1 create 3hk-hub
-npx wrangler d1 execute 3hk-hub --file migrations/0001_initial.sql
-npx wrangler pages secret put OPENAI_API_KEY
+在项目目录运行 `npm ci` 和 `npm run build`。仅在全新安装时创建随机密钥。文件存在时命令会拒绝覆盖。
+
+```sh
+umask 077
+mkdir -p .private
+node -e "require('fs').writeFileSync('.private/key',require('crypto').randomBytes(32).toString('hex'),{mode:0o600,flag:'wx'})"
+npm start
 ```
 
-把生成的 D1 `database_id` 写入 `wrangler.toml`。
+使用 http://127.0.0.1:4763/#workspace 。在 Mac 选择文件时用 Command+Shift+G 输入密钥文件绝对路径。请将密钥另存到密码管理器。文件系统权限保护本机副本，快照本身没有加密。
 
-## 2. 配置 Cloudflare Access
+## Cloudflare Pages
 
-- 为 Pages 项目或写入型 `/api/*` 路由配置 Access 策略。
-- 设置 `ADMIN_EMAILS`，例如 `founder@3hk.xyz,ops@3hk.xyz`。
-- 前端通过 `GET /api/session` 判断管理员身份；邮箱注册访客保持只读。
-- 访客可通过 `/api/register` 邮箱注册，系统写入 `visitors` 和 `visitor_sessions`，并自动建立只读访客会话。
+沿用现有 Git 集成和 D1 绑定。构建命令为 `npm run build`，输出目录 `dist`。预览环境不得使用生产密钥或真实数据。新环境使用独立 D1，先执行 `migrations/0001_initial.sql`，再执行 `migrations/0002_workspace.sql`。现有 1.x 环境仅追加第二项，保留历史数据。旧的读写接口统一经过私有身份中间件。
 
-## 3. 绑定生产域名
+生产环境通过 Pages 加密变量 `HUB_KEY_HASH` 设置随机密钥去首尾空白后的 SHA-256 小写十六进制摘要。不要把密钥本身放在构建变量、Git、命令参数、URL 或日志中。更新摘要后需重新部署。另一种方式是配置 `ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`、`ADMIN_EMAILS` 并对工作空间启用 Cloudflare Access。如采用单一 Access 登录，移除密钥摘要。未明确授权时默认拒绝。
 
-在 Cloudflare Pages 项目中添加自定义域名：
+名片识别可选配置 `OPENAI_API_KEY` 和支持图片输入的 `OPENAI_VISION_MODEL`。只允许受信任的服务端模型地址。语音可使用浏览器提供的听写服务。
 
-```text
-hub.3hk.xyz
-```
+## 迁移、恢复、验证
 
-如果 `3hk.xyz` 在同一 Cloudflare 账户，DNS 通常会自动创建；否则添加 CNAME：
-
-```text
-hub -> <your-pages-project>.pages.dev
-```
-
-## 4. 导入初始数据
-
-1. 管理员通过 Cloudflare Access 登录。
-2. 在数据管理区导入 Excel 或 JSON。
-3. 系统写入 D1 并重新计算 Hub metrics。
-4. 导出的金额单位保持：
-   - 公司收入：人民币元，Excel 显示为亿人民币。
-   - 机会金额：人民币元，Excel 显示为百万人民币。
-
-## 5. 规则与 AI 配置
-
-后台配置中的权重含义：
-
-- `Demand-Resource Match`: 需求资源匹配。
-- `Industry Affinity`: 行业相似与协同。
-- `Cross-Border Bridge`: 跨区域桥接路径。
-- `Scale Fit`: 规模承接关系。
-- `Advisor Influence`: 顾问影响力。
-
-AI 调用只允许后端代理：
-
-```text
-/api/analyze-opportunities
-```
-
-不要在前端保存或填写模型 API Key。
-
-## 6. 验证
-
-```powershell
-npm test
-npm run build
-npm run test:e2e
-```
-
-生产发布后检查：
-
-- `https://hub.3hk.xyz/` 正常打开。
-- 公共访客只读，邮箱注册后显示为已登录访客但不能执行写入操作。
-- 管理员通过 Access 后可导入、编辑、导出和生成报告。
-- `/api/analyze-opportunities` 拒绝未授权请求。
+1. 保留旧库备份。在预览环境测试登录和私有访问隔离。生产仅允许经过验证的本人身份，匿名访问工作空间、旧版导出及报告均须返回 401。
+2. 在受保护的 `.private` 目录准备权限为 600 的批次 `batch.json`，格式与 V2 数据集合一致。先在空本机库演练。以下命令默认只请求回环服务。
+3. `node scripts/transfer.mjs import` 按标识新增，不覆盖已有的不同数据。`node scripts/transfer.mjs check` 校验每条内容。`node scripts/transfer.mjs backup` 生成受保护的快照，并在隔离的内存数据库中试恢复。
+4. 仅对正式站点操作时追加 `--production`，命令会在发送密钥前检查匿名访问隔离。再次导入相同资料不会新增记录。
+5. 恢复到空库用 `node scripts/transfer.mjs import --file 快照文件名`，随后使用相同文件名执行 `check`。有内容冲突时先核对快照，避免覆盖新记录。
+6. 上线后定期备份，检查未核实需求、逾期任务、授权和回款。回退代码前保持私有接口受保护。回退前端不会回滚 D1。

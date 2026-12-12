@@ -1,12 +1,20 @@
-import { defineConfig } from "vite";
-
+import { defineConfig } from 'vite';
+import { copyFileSync } from 'node:fs';
 export default defineConfig({
-  build: {
-    outDir: "dist",
-    emptyOutDir: true,
+  server: {
+    fs: {
+      deny: ['.env', '.env.*', '**/*.{crt,pem,sqlite,db}', '**/.git/**', '**/.private/**', '**/.local/**'],
+    },
   },
-  test: {
-    environment: "node",
-    include: ["tests/**/*.test.js"],
-  },
+  plugins: [
+    {
+      name: 'include-headers',
+      apply: 'build',
+      closeBundle() {
+        copyFileSync('_headers', 'dist/_headers');
+      },
+    },
+  ],
+  build: { outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 1100 },
+  test: { environment: 'node', include: ['tests/**/*.test.js'] },
 });

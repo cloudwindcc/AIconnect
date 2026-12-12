@@ -1,24 +1,205 @@
-import { expect, test } from "@playwright/test";
+import { expect, test as base } from '@playwright/test';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from '../../server/local.mjs';
+import { scanCards } from '../business-card.browser.mjs';
 
-test("3HK Hub loads and renders the graph canvas", async ({ page }) => {
-  await page.goto("/");
-  await expect(page).toHaveTitle(/3HK Hub/);
-  await expect(page.getByRole("heading", { name: "3HK Hub", exact: true })).toBeVisible();
-  const canvas = page.locator("#graphCanvas");
-  await expect(canvas).toBeVisible();
-  const box = await canvas.boundingBox();
-  expect(box?.width).toBeGreaterThan(300);
-  expect(box?.height).toBeGreaterThan(300);
-  await expect(page.getByRole("button", { name: "查看完整产品说明" })).toBeVisible();
-  await page.getByRole("button", { name: "查看完整产品说明" }).click();
-  await expect(page.getByRole("heading", { name: "从线索录入到机会推进的完整 Hub 产品" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "团队每天如何把 Hub 跑起来" })).toBeVisible();
-  await page.locator("#closeProductGuideButton").click();
-
-  await page.getByRole("button", { name: "访客注册" }).click();
-  await page.locator("#visitorEmail").fill("visitor@example.com");
-  await page.locator("#visitorName").fill("Visitor");
-  await page.getByRole("button", { name: "完成注册" }).click();
-  await expect(page.getByRole("button", { name: "访客已登录" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "访客资料" })).toBeVisible();
+const test = base.extend({
+  site: async ({ page }, use) => {
+    const home = mkdtempSync(join(tmpdir(), 'hub-e2e-')),
+      key = randomBytes(32).toString('hex');
+    writeFileSync(join(home, 'key'), key, { mode: 0o600 });
+    const server = createServer({ home, dist: resolve('dist') });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const url = 'http://127.0.0.1:' + server.address().port;
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const api = async (changes) => {
+      const res = await page.request.fetch(url + '/api/workspace', {
+        method: changes ? 'POST' : 'GET',
+        headers: { Authorization: 'Bearer ' + key },
+        data: changes ? { changes, revision: 0 } : undefined,
+      });
+      expect(res.ok()).toBeTruthy();
+      return (await res.json()).data;
+    };
+    try {
+      await page.goto(url);
+      await use({ api, url, key });
+      expect(errors).toEqual([]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+});
+const login = async (page, key) => {
+  await page.locator('[data-act=login]').click();
+  await page.locator('[name=key]').fill(key);
+  await page.locator('#edit button[type=submit]').click();
+  await expect(page.locator('.heading')).toContainText('今日工作台');
+};
+async function go(page, id) {
+  const menu = page.locator('#side');
+  if (!(await menu.isVisible())) await page.locator('[data-act=menu].mobile').click();
+  await menu.locator('[data-id="' + id + '"]').click();
+}
+const submit = async (page) => page.locator('#edit button[type=submit]').click();
+const fits = async (page) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+test('public inquiry stays private, explicit lock, empty workspace, quick capture and reminder', async ({
+  site,
+  page,
+}, info) => {
+  await fits(page);
+  await page.screenshot({ path: info.outputPath('public.png'), fullPage: true });
+  await page.locator('[data-id=提交需求]').click();
+  await page.fill('[name=name]', 'Example');
+  await page.fill('[name=contact]', 'demo@example.test');
+  await page.fill('[name=notes]', 'Test inquiry');
+  await submit(page);
+  await expect(page.locator('#panel')).not.toBeVisible();
+  await login(page, site.key);
+  expect((await site.api()).inquiries).toHaveLength(1);
+  expect((await site.api()).contacts).toHaveLength(0);
+  await page.locator('.top [data-act=quick]').click();
+  await page.fill(
+    '[name=note]',
+    '广州工业自动化公司的陈总想找泰国经销商，市场预算60万元，我答应周三前回复。',
+  );
+  await submit(page);
+  await expect(page.locator('[name=budget]')).toHaveValue('600000');
+  await submit(page);
+  await expect(page.locator('.task')).toBeVisible();
+  await page.locator('[data-act=toggle]').click();
+  await expect(page.locator('.task')).toHaveCount(0);
+  const d = await site.api();
+  expect(d.needs[0].amount).toBe(600000);
+  expect(d.tasks[0].status).toBe('完成');
+  expect(d.contacts[0].name).toBe('陈总');
+  await go(page, 'settings');
+  await page.locator('#view [data-act=lock]').click();
+  await expect(page.locator('body')).not.toContainText('陈总');
+});
+test('名片复用同一机构与多个联系人', async ({ page, site }) => {
+  await login(page, site.key);
+  await scanCards(page);
+  const d = await site.api();
+  expect(d.companies).toHaveLength(1);
+  expect(d.contacts.map((x) => x.name).sort()).toEqual(['Person 1', 'Person 2']);
+  expect(d.affiliations).toHaveLength(2);
+  expect(d.deals).toHaveLength(0);
+  await go(page, 'contacts');
+  await page.locator('[data-act=view]').first().click();
+  await expect(page.locator('#panel script')).toHaveCount(0);
+});
+test('dashboard, graph, search, matching, project and receipt', async ({ site, page }, info) => {
+  const changes = [];
+  const add = (table, record) => changes.push({ table, record });
+  for (let i = 0; i < 12; i++) {
+    add('contacts', {
+      id: 'p' + i,
+      name: '伙伴 ' + (i + 1),
+      advisor: i % 2 === 0,
+      organization: '测试机构',
+      regions: ['华南'],
+    });
+    add('companies', { id: 'c' + i, name: '示例企业 ' + (i + 1), industry: '智能制造' });
+    add('affiliations', {
+      id: 'a' + i,
+      companyId: 'c' + i,
+      contactId: 'p' + i,
+      organization: '测试机构',
+      current: true,
+    });
+    if (i < 6)
+      add('tasks', {
+        id: 't' + i,
+        title: [
+          '确认渠道合作伙伴的产品要求',
+          '回复拓展方案',
+          '整理会议资料',
+          '安排一次客户访谈',
+          '沟通采购需求',
+          '确认服务范围',
+        ][i],
+        ownerId: 'p' + i,
+        status: '待办',
+      });
+  }
+  for (let i = 0; i < 4; i++) {
+    add('needs', {
+      id: 'n' + i,
+      ownerId: 'c' + i,
+      name: '寻找海外营销伙伴',
+      tags: ['海外营销'],
+      status: '已陈述',
+    });
+    add('resources', {
+      id: 'r' + i,
+      ownerId: 'p' + (i + 5),
+      name: '数字营销及品牌策划',
+      tags: ['海外营销'],
+      status: '已确认',
+    });
+  }
+  await site.api(changes);
+  await login(page, site.key);
+  await fits(page);
+  await page.screenshot({ path: info.outputPath('home.png') });
+  for (const id of [
+    'contacts',
+    'companies',
+    'resources',
+    'needs',
+    'assistant',
+    'inquiries',
+    'tasks',
+    'finance',
+    'graph',
+    'matches',
+  ]) {
+    await go(page, id);
+    await fits(page);
+    if (id === 'graph') {
+      await expect(page.locator('.hg-node')).toHaveCount(24);
+      await page.screenshot({ path: info.outputPath('graph.png') });
+      await page.locator('.hg-filter').selectOption('expert');
+      await expect(page.locator('.hg-node')).toHaveCount(6);
+    }
+    if (id === 'assistant') {
+      await page.fill('#ask', '海外营销');
+      await expect(page.locator('#answers')).toContainText('营销');
+    }
+  }
+  await page.locator('[data-act=match]').first().click();
+  await page.locator('[data-act=convert]').click();
+  await submit(page);
+  await expect(page.locator('#panel')).not.toBeVisible();
+  expect((await site.api()).deals).toHaveLength(1);
+  await go(page, 'finance');
+  await page.locator('.heading [data-table=engagements]').click();
+  await page.selectOption('[name=dealId]', { index: 1 });
+  await page.fill('[name=name]', '商务委托');
+  await page.fill('[name=amount]', '5000');
+  await page.fill('[name=payer]', '测试客户');
+  await page.fill('[name=notes]', '双向引荐');
+  await page.selectOption('[name=currency]', 'HKD');
+  await submit(page);
+  await expect(page.locator('#panel')).not.toBeVisible();
+  await page.locator('.heading [data-table=payments]').click();
+  await page.selectOption('[name=engagementId]', { index: 1 });
+  await page.fill('[name=amount]', '2000');
+  await submit(page);
+  await expect(page.locator('#panel')).not.toBeVisible();
+  await expect(page.locator('.figures')).toContainText('2,000');
+  await go(page, 'settings');
+  const file = page.waitForEvent('download', { timeout: 6000 });
+  await page.locator('[data-act=sheet]').click();
+  expect((await file).suggestedFilename()).toContain('.xlsx');
 });

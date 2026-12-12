@@ -5,3 +5,11 @@ dist/
 test-results/
 playwright-report/
 wrangler-dev*.log
+.private/
+.local/
+.env*
+*.sqlite*
+*.db*
+*.backup.json
+*.private.json
+.DS_Store
