@@ -1,5 +1,5 @@
 import { expect, test as base } from '@playwright/test';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -40,6 +40,7 @@ const test = base.extend({
 });
 const login = async (page, key) => {
   await page.locator('[data-act=login]').click();
+  await page.locator('[data-act=key-login]').click();
   await page.locator('[name=key]').fill(key);
   await page.locator('#edit button[type=submit]').click();
   await expect(page.locator('.heading')).toContainText('今日工作台');
@@ -52,6 +53,93 @@ async function go(page, id) {
 const submit = async (page) => page.locator('#edit button[type=submit]').click();
 const fits = async (page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+
+test('邮箱和手机账号分开导入会员，同一浏览器切换后仅显示和导出各自的资料', async ({ page, site }) => {
+  test.setTimeout(45000);
+  const accounts = [
+    { identifier: 'member@example.test', name: '邮箱账号会员' },
+    { identifier: '+85251234567', name: '手机账号会员' },
+  ];
+  const lock = async () => {
+    await page.locator('#view [data-act=lock]').click();
+    await expect(page.locator('[data-act=login]')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('账号会员');
+    expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+  };
+  const signIn = async ({ identifier, password, code }) => {
+    await page.locator('[data-act=login]').click();
+    if (code) {
+      await page.locator('[data-act=activate]').click();
+      await page.fill('#panel [name=code]', code);
+    }
+    await page.fill('#panel [name=identifier]', identifier);
+    await page.fill('#panel [name=password]', password);
+    await fits(page);
+    await submit(page);
+    await expect(page.locator('.heading')).toContainText('今日工作台');
+    await go(page, 'contacts');
+    await expect(page.locator('#records .record')).toHaveCount(code ? 0 : 1);
+  };
+  // Identical record IDs in all three workspaces must not overwrite one another.
+  const owner = { id: 'p1', name: '业主专属联系人' };
+  const ownerLogin = { identifier: 'owner@example.test', password: randomBytes(16).toString('hex') + 'Aa7!' };
+  await site.api([{ table: 'contacts', record: owner }]);
+  await login(page, site.key);
+  await go(page, 'settings');
+  await page.locator('[data-act=bind-owner]').click();
+  await page.fill('#panel [name=identifier]', ownerLogin.identifier);
+  await page.fill('#panel [name=password]', ownerLogin.password);
+  await submit(page);
+  await expect(page.locator('#panel')).not.toBeVisible();
+  for (const account of accounts) {
+    await page.locator('[data-act=invite]').click();
+    await page.fill('#panel [name=identifier]', account.identifier);
+    await submit(page);
+    await expect(page.locator('#invite-code')).toBeVisible();
+    account.code = await page.inputValue('#invite-code');
+    expect(account.code).toBeTruthy();
+    account.password = randomBytes(16).toString('hex') + 'Aa7!';
+    await fits(page);
+    await page.keyboard.press('Escape');
+  }
+  await lock();
+  for (const account of accounts) {
+    await signIn(account);
+    await go(page, 'settings');
+    await expect(page.locator('[data-act=invite], [data-act=bind-owner]')).toHaveCount(0);
+    const contacts = [{ id: 'p1', name: account.name, member: true, memberNo: '0001' }];
+    await page.locator('#restore').setInputFiles({
+      name: 'members.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ contacts })),
+    });
+    await expect(page.locator('#panel .preview')).toContainText(account.name);
+    await submit(page);
+    await expect(page.locator('#panel')).not.toBeVisible();
+    await lock();
+  }
+  for (const { identifier, password, name } of accounts) {
+    await signIn({ identifier, password });
+    await page.locator('[data-act=tab][data-id=members]').click();
+    await expect(page.locator('#records .record')).toContainText(name);
+    await expect(page.locator('#records .record')).toContainText('0001');
+    await fits(page);
+    await go(page, 'settings');
+    const download = page.waitForEvent('download');
+    await page.locator('[data-act=backup]').click();
+    const backup = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+    expect(backup.data.contacts.map((row) => row.name)).toEqual([name]);
+    expect(JSON.stringify(backup)).not.toMatch(/hub1_|业主专属联系人/);
+    await lock();
+  }
+  await signIn(ownerLogin);
+  await expect(page.locator('#records .record')).toContainText(owner.name);
+  await go(page, 'settings');
+  await expect(page.locator('[data-act=invite]')).toBeVisible();
+  await expect(page.locator('[data-act=bind-owner]')).toHaveCount(0);
+  expect((await site.api()).contacts).toEqual([owner]);
+});
+
 test('public inquiry stays private, explicit lock, empty workspace, quick capture and reminder', async ({
   site,
   page,
@@ -239,9 +327,11 @@ test('one-key login and opt-in generation with sources, task drafts, and lock', 
     });
   });
   await page.goto(site.url + '/#workspace');
+  await expect(page.locator('#panel [name=identifier]')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('signin.png') });
+  await page.locator('[data-act=key-login]').click();
   await expect(page.locator('[name=key]')).toBeFocused();
   await expect(page.locator('#panel input')).toHaveCount(1);
-  await page.screenshot({ path: info.outputPath('signin.png') });
   await page.locator('[name=key]').fill('x'.repeat(64));
   await page.keyboard.press('Enter');
   await expect(page.locator('#error')).toContainText('密钥');

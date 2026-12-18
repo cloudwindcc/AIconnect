@@ -1,12 +1,16 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 
-const migration = readFileSync(new URL('../migrations/0002_workspace.sql', import.meta.url), 'utf8');
+const migrations = [
+  '0002_workspace.sql',
+  '0003_personal_spaces.sql',
+  '0004_accounts.sql',
+].map((file) => readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
 
 export function openLocalDatabase(path) {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
-  db.exec(migration);
+  for (const migration of migrations) db.exec(migration);
 
   // Implements the small D1 prepared-statement surface used by the APIs.
   function prepare(sql, params = []) {

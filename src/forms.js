@@ -28,6 +28,8 @@ export const fields = {
     'name:姓名:text!',
     'alias:别名',
     'advisor:顾问:bool',
+    'member:会员:bool',
+    'memberNo:会员编号',
     'organization:主要机构',
     'title:头衔',
     'regions:活动地区:list',

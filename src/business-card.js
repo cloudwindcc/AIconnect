@@ -13,7 +13,7 @@ const FIELDS = [
   'cardNotes',
 ];
 
-export const createBusinessCardScanner = ({ canEdit, findDuplicate, onSave, authHeaders }) => {
+export const createBusinessCardScanner = ({ canEdit, findDuplicate, onSave, authHeaders, onUnauthorized }) => {
   const dialog = document.getElementById('businessCardDialog');
   const form = document.getElementById('businessCardForm');
   const preview = document.getElementById('businessCardPreview');
@@ -76,8 +76,9 @@ export const createBusinessCardScanner = ({ canEdit, findDuplicate, onSave, auth
   }
 
   function close() {
-    if (saving) return;
+    // Locking the workspace must clear even a draft whose save is still pending.
     generation += 1;
+    saving = false;
     controller?.abort();
     controller = null;
     if (dialog.open) dialog.close();
@@ -89,6 +90,9 @@ export const createBusinessCardScanner = ({ canEdit, findDuplicate, onSave, auth
     form.reset();
     duplicateId = null;
     duplicateBox.hidden = true;
+    duplicateText.textContent = '';
+    saveButton.textContent = '确认录入';
+    message('');
     setBusy(false);
   }
 
@@ -138,7 +142,7 @@ export const createBusinessCardScanner = ({ canEdit, findDuplicate, onSave, auth
   }
 
   async function recognize() {
-    if (!image || busy || !canEdit()) return;
+    if (!dialog.open || !image || busy || !canEdit()) return;
     const token = ++generation;
     const requestController = new AbortController();
     controller = requestController;
@@ -148,10 +152,18 @@ export const createBusinessCardScanner = ({ canEdit, findDuplicate, onSave, auth
     try {
       const response = await fetch('/api/scan-business-card', {
         method: 'POST',
+        cache: 'no-store',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         signal: requestController.signal,
         body: JSON.stringify({ image }),
       });
+      if (token !== generation || !dialog.open || !canEdit()) return;
+      if (response.status === 401) {
+        close();
+        onUnauthorized?.();
+        return;
+      }
       let result;
       try {
         result = await response.json();
@@ -192,7 +204,7 @@ export const createBusinessCardScanner = ({ canEdit, findDuplicate, onSave, auth
   });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (busy || !canEdit()) return;
+    if (!dialog.open || busy || !canEdit()) return;
     const draft = readDraft();
     for (const field of FIELDS) draft[field] = String(draft[field] || '').trim();
     if (draft.recordType === 'company' ? !draft.companyName : !draft.contactName) {
@@ -204,14 +216,15 @@ export const createBusinessCardScanner = ({ canEdit, findDuplicate, onSave, auth
       message('请勾选确认更新已有记录，或修改名称后新增。', true);
       return;
     }
+    const token = ++generation;
     try {
       saving = true;
       setBusy(true);
       message('正在保存名片信息…');
       await onSave(draft);
-      saving = false;
-      close();
+      if (token === generation) close();
     } catch (error) {
+      if (token !== generation) return;
       saving = false;
       setBusy(false);
       message(error.message || '录入失败，请重试。', true);
@@ -230,7 +243,7 @@ export const createBusinessCardScanner = ({ canEdit, findDuplicate, onSave, auth
   document.getElementById('cancelBusinessCardButton').addEventListener('click', close);
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
-    close();
+    if (!saving) close();
   });
   return { open, close };
 };

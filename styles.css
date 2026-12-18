@@ -1238,3 +1238,45 @@ summary {
     bottom: -30px;
   }
 }
+
+/* Account forms and private-space onboarding */
+.key-login > p, .key-login > small {
+  margin: 0;
+  line-height: 1.65;
+  color: #53685d;
+  overflow-wrap: anywhere;
+}
+.key-login > small {
+  margin-top: -6px;
+}
+.key-login .link {
+  font-size: 14px;
+  min-height: 36px;
+}
+.account div {
+  min-width: 0;
+}
+.account b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#invite-code {
+  font: 14px ui-monospace, monospace;
+}
+.space-intro {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+  background: #eef7ee;
+}
+.space-intro div {
+  flex: 1 1 220px;
+}
+.space-intro small {
+  display: block;
+  margin-top: 4px;
+}

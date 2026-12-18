@@ -1,3 +1,4 @@
+import { accountDialog, inviteResult, accountSettings } from './accounts.js';
 import { escapeHtml as h } from './security/html.js';
 import { createBusinessCardScanner } from './business-card.js';
 import {
@@ -46,6 +47,8 @@ const detailBtn = (t, r, txt) => btn('view', txt || display(r), 'ArrowUpRight', 
 const close = () => panel.close();
 const analyst = createAnalyst({ request, modal, editor, panel, revision: () => snapshot.revision });
 let key = '',
+  account = null,
+  expiry,
   snapshot = null,
   data = empty(),
   matches = [],
@@ -87,12 +90,13 @@ function modal(title, html, submit, wide = false) {
   panel.querySelector('form').onsubmit = async (e) => {
     e.preventDefault();
     if (!submit || saving) return;
-    const b = e.submitter;
+    const form = e.target, b = e.submitter;
+    const started = session;
     if (b) b.disabled = true;
     try {
-      await submit(e.target, b);
+      await submit(form, b);
     } catch (e) {
-      warn(e.message);
+      if (started === session && form.isConnected && panel.open) warn(e.message);
     } finally {
       if (b) b.disabled = false;
     }
@@ -103,6 +107,7 @@ function modal(title, html, submit, wide = false) {
 const submit = (label = '保存') =>
   `<div class="actions">${btn('close', '取消')}<button type="submit" class="primary">${h(label)}</button></div>`;
 async function request(path, body, signal, token) {
+  const started = session;
   const timeout = AbortSignal.timeout(path === 'analysis' ? 46000 : 25000);
   const res = await fetch('/api/' + path, {
     method: body ? 'POST' : 'GET',
@@ -117,9 +122,13 @@ async function request(path, body, signal, token) {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   const result = await res.json().catch(() => null);
+  if (res.status === 401 && !token && started === session && snapshot) {
+    expired();
+    throw Error('请重新登录。');
+  }
   if (!res.ok || !result)
     throw Error(
-      res.status === 401
+      res.status === 401 && path === 'workspace' && !token?.startsWith('hub1_')
         ? '无法解锁，请确认工作空间密钥。'
         : result?.error || '服务暂时无法连接，请稍后重试。',
     );
@@ -145,10 +154,30 @@ async function save(changes, message = '已保存') {
     render();
     toast(message);
   } finally {
-    saving = false;
+    if (started === session) saving = false;
   }
 }
+function revoke(token) {
+  // A tab owns its own session. Never persist or share it between tabs.
+  if (!token?.startsWith('hub1_')) return;
+  fetch('/api/account', {
+    method: 'POST', keepalive: true, cache: 'no-store', redirect: 'error',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'logout' }),
+  }).catch(() => {}); // Expiration is also checked on the server.
+}
+function expired() {
+  lock();
+  toast('登录已过期，请重新登录。');
+}
 function lock() {
+  revoke(key);
+  account = null;
+  clearTimeout(expiry);
+  clearTimeout(timer);
+  $('#toast').hidden = true;
+  $('#toast').textContent = '';
+  saving = false;
   analyst.cancel(true);
   releaseGraph?.();
   releaseGraph = null;
@@ -166,39 +195,57 @@ function lock() {
   app.innerHTML = landing();
   document.title = '3HK Hub · 人脉与商务协作';
 }
-async function unlock(form) {
-  const input = form.elements.key;
-  const token = input.value.trim();
-  if (!/^[!-~]{32,512}$/.test(token)) throw Error('请输入完整的工作空间密钥。');
-  const started = session;
-  const state = await request('workspace', undefined, undefined, token);
-  if (!form.isConnected || !panel.open || session !== started) return;
-  update(state);
-  input.value = '';
-  key = token;
-  session++;
-  close();
-  panel.innerHTML = '';
-  render();
-}
-function login() {
-  modal(
-    '登录私人工作空间',
-    `<div class="key-login"><input name="key" type="password" autocomplete="current-password" required
-    aria-label="工作空间密钥" placeholder="输入或粘贴密钥" maxlength="512" autofocus autocapitalize="none" spellcheck="false" enterkeyhint="go">
-    <button class="primary" type="submit">登录${icon('ArrowRight')}</button></div>`,
-    unlock,
-  );
+function login(mode = 'login') {
+  accountDialog(mode, modal, async (form) => {
+    const started = session;
+    const current = () => form.isConnected && panel.open && session === started;
+    const payload = Object.fromEntries(new FormData(form));
+    if (mode === 'invite' || mode === 'bind-owner') {
+      const result = await request('account', { action: mode, ...payload });
+      if (!current()) return;
+      form.reset();
+      if (mode === 'invite') {
+        modal('邀请已生成', inviteResult(result));
+        panel.className = 'key-dialog';
+        $('#invite-code').select();
+      } else {
+        ownerEvents?.postMessage('reset');
+        close();
+        toast('绑定成功。下次可用该账号和密码登录原空间。');
+      }
+      return;
+    }
+    let token, info;
+    if (mode === 'key-login') {
+      token = payload.key.trim();
+      if (!/^[!-~]{32,512}$/.test(token) || token.startsWith('hub1_'))
+        throw Error('请输入完整的工作空间密钥。');
+    } else {
+      const result = await request('account', { action: mode, ...payload });
+      token = result.token;
+      if (!/^hub1_[0-9a-f]{64}$/.test(token)) throw Error('无法确认登录状态。');
+      info = { identifier: result.identifier, owner: result.owner, expires: result.expires };
+    }
+    if (!current()) return revoke(token);
+    form.reset();
+    try {
+      const state = await request('workspace', undefined, undefined, token);
+      if (!current()) return revoke(token);
+      update(state);
+    } catch (error) {
+      revoke(token);
+      throw error;
+    }
+    key = token;
+    account = info || null;
+    session++;
+    if (account) expiry = setTimeout(expired, Math.max(0, account.expires * 1000 - Date.now()));
+    close();
+    panel.innerHTML = '';
+    render();
+  });
   panel.className = 'key-dialog';
-  const input = panel.querySelector('[name=key]');
-  input.focus();
-  panel.addEventListener(
-    'close',
-    () => {
-      input.value = '';
-    },
-    { once: true },
-  );
+  panel.querySelector('input')?.focus();
 }
 function inquiry(kind) {
   const specs = [
@@ -244,6 +291,7 @@ function render() {
     return `<button class="nav ${page === k ? 'selected' : ''}" data-act="go" data-id="${k}">${icon(nav[k][1], 19)}<span>${nav[k][0]}</span>${n ? `<small>${n}</small>` : ''}</button>`;
   };
   const items = Object.keys(nav)
+    .filter((k) => k !== 'inquiries' || !account || account.owner || data.inquiries.length)
     .map((k) => (['contacts', 'resources', 'assistant'].includes(k) ? '<hr>' : '') + button(k))
     .join('');
   const date = new Date().toLocaleDateString('zh-CN', {
@@ -253,7 +301,7 @@ function render() {
     timeZone: 'Asia/Hong_Kong',
   });
   document.title = nav[page][0] + ' · 3HK Hub';
-  app.innerHTML = `<div class="workspace"><aside id="side">${logo}<nav>${items}</nav><div class="account">${icon('ShieldCheck')}<div><b>私人工作空间</b><small>${location.hostname === '127.0.0.1' ? '本机数据库' : '云端数据库'} · v2.0</small></div>${btn('lock', '锁定', 'LockKeyhole', 'solo')}</div></aside>
+  app.innerHTML = `<div class="workspace"><aside id="side">${logo}<nav>${items}</nav><div class="account">${icon('ShieldCheck')}<div><b title="${h(account?.identifier)}">${h(account?.identifier || '原空间 · 密钥登录')}</b><small>${location.hostname === '127.0.0.1' ? '本机数据库' : '云端数据库'} · ${account && !account.owner ? '个人空间' : '原空间'}</small></div>${btn('lock', '锁定', 'LockKeyhole', 'solo')}</div></aside>
  <div class="scrim" data-act="menu"></div><main class="main"><header class="top">${btn('menu', '菜单', 'Menu', 'solo mobile')}<span class="crumb">工作空间　 /　 <b>${nav[page][0]}</b></span>
  <div class="tools">${btn('search', '搜索人脉与业务', 'Search', 'searchbar')}${btn('refresh', '刷新', 'RefreshCw', 'solo desktop')}${btn('scan', '名片扫描', 'ScanLine', 'light scan')}${btn('quick', '快速记录', 'Plus', 'primary')}</div></header>
  <div class="content"><div class="heading"><div><div class="kicker">${page === 'home' ? date : '3HK HUB　 /　 ' + h(nav[page][0])}</div>
@@ -331,7 +379,11 @@ function home() {
       Object.keys(balance).length ? '已扣除本月退款' : '尚无收费委托',
     ],
   ];
-  return `<div class="stats">${stats.map(([id, k, n, g, s]) => `<button data-act="go" data-id="${id}" class="stat box"><span>${k}${icon(g, 20)}</span><strong>${h(n)}</strong><small>${h(s)}</small></button>`).join('')}</div>
+  const start = account && !account.owner && !snapshot.revision
+    ? `<section class="box space-intro"><div><b>导入你的第一批会员和人脉</b><small>这个空间是空白的。选择 Excel 或 JSON 文件，预览后确认导入。</small></div>
+       ${btn('sheet', '下载空白模板', 'Download', 'light')}${btn('restore', '预览导入', 'Upload', 'primary')}</section>`
+    : '';
+  return `${start}<div class="stats">${stats.map(([id, k, n, g, s]) => `<button data-act="go" data-id="${id}" class="stat box"><span>${k}${icon(g, 20)}</span><strong>${h(n)}</strong><small>${h(s)}</small></button>`).join('')}</div>
  <div class="columns"><div>${section('优先行动', list.slice(0, 5).map(taskRow).join('') || blank('暂时没有待办事项'), go('tasks'))}
  ${section(
    '关系维护',
@@ -372,7 +424,7 @@ function item(t, r) {
     r.name || r.alias || r.title || r.organization || r.kind || (t === 'introductions' ? '商务引荐' : r.id);
   const partyRecord = ['companies', 'contacts'].includes(t);
   const subtitle = {
-    contacts: [r.organization, r.title, r.regions?.join('、')],
+    contacts: [r.organization, r.title, r.regions?.join('、'), r.member && '会员' + (r.memberNo ? ' ' + r.memberNo : '')],
     companies: [r.shortName, r.city || r.region, r.industry, r.mainBusiness],
     affiliations: [
       r.contactId && name(r.contactId),
@@ -412,6 +464,7 @@ function directory() {
   const filters = {
     contacts: [
       ['', '全部'],
+      ['members', '会员'],
       ['advisors', '顾问'],
       ['affiliations', '任职'],
       ['interactions', '互动记录'],
@@ -441,6 +494,7 @@ function directory() {
   const t = Object.hasOwn(labels, tab) ? tab : page;
   let rows = data[t] || [];
   if (tab === 'advisors') rows = rows.filter((r) => r.advisor);
+  if (tab === 'members') rows = rows.filter((r) => r.member === true);
   if (page === 'tasks')
     rows =
       tab === 'done' ? rows.filter((r) => r.status === '完成') : pending().filter((r) => !tab || r.promise);
@@ -467,7 +521,7 @@ function directory() {
     );
   return (
     sub +
-    `<section class="box"><div class="boxhead"><h3>${h(tab === 'advisors' ? '顾问' : labels[t])} <small id="count">${rows.length}</small></h3><input type="search" id="filter" placeholder="筛选当前列表" aria-label="筛选当前列表"></div><div id="records">${rows.map((x) => item(t, x)).join('') || blank()}</div></section>`
+    `<section class="box"><div class="boxhead"><h3>${h(tab === 'advisors' ? '顾问' : tab === 'members' ? '会员' : labels[t])} <small id="count">${rows.length}</small></h3><input type="search" id="filter" placeholder="筛选当前列表" aria-label="筛选当前列表"></div><div id="records">${rows.map((x) => item(t, x)).join('') || blank()}</div></section>`
   );
 }
 function opportunities() {
@@ -546,7 +600,7 @@ function settings() {
       ),
   );
   return `<div class="columns"><div>${section('私有数据与备份', `<p>完整 JSON 包含原文、联系方式、关系和收支。Excel 用于整理人脉和供需。请将文件保存到受保护的位置。</p><div class="row wrap">${btn('backup', '完整备份', 'Download', 'primary')}${btn('sheet', '导出 Excel', 'Download', 'light')}${btn('restore', '预览导入', 'Upload', 'light')}</div><p class="note">支持 JSON、XLSX。仅在预览后确认写入。不会自动删除现有记录。</p>`)}${section('已归档', archived.join(''))}</div>
- <div>${section('访问与隐私', `<p>工作空间版本 ${snapshot.revision} · ${location.hostname === '127.0.0.1' ? '本机独立副本' : '云端私有库'}</p><p>输入时本地搜索。点击 AI 分析、会前准备或排优先级时，Cloudflare Workers AI 会处理问题与相关档案的精选业务字段，包括姓名、机构和供需。不会读取私人原文、联系方式字段及收支明细。取消引用人脉库可只分析问题。</p><p>AI 提取会提交所填会面文字，名片识别会提交所选图片。语音输入由设备的语音服务处理。请核对建议，确认保存后才会写入资料。</p>${btn('lock', '锁定工作空间', 'LockKeyhole', 'light')}`)}</div></div>`;
+ <div>${accountSettings(account)}${section('访问与隐私', `<p>工作空间版本 ${snapshot.revision} · ${location.hostname === '127.0.0.1' ? '本机独立副本' : '云端私有库'}</p><p>输入时本地搜索。点击 AI 分析、会前准备或排优先级时，Cloudflare Workers AI 会处理问题与相关档案的精选业务字段，包括姓名、机构和供需。不会读取私人原文、联系方式字段及收支明细。取消引用人脉库可只分析问题。</p><p>AI 提取会提交所填会面文字，名片识别会提交所选图片。语音输入由设备的语音服务处理。请核对建议，确认保存后才会写入资料。</p>`)}</div></div>`;
 }
 function answers(q) {
   if (!q.trim()) return blank('输入关键词或问题开始查询');
@@ -706,7 +760,7 @@ function defaults(t, parent) {
       deals: { stage: stages[0] },
       needs: { status: '待核实' },
       resources: { status: '待核实' },
-      contacts: { advisor: tab === 'advisors' },
+      contacts: { advisor: tab === 'advisors', member: tab === 'members' },
       introductions: { left: '待确认', right: '待确认', status: '待授权' },
       payments: { kind: '回款', date: today() },
       costs: { kind: '直接成本', date: today() },
@@ -923,6 +977,7 @@ function knownPerson(d) {
 }
 const scanner = createBusinessCardScanner({
   canEdit: () => !!snapshot,
+  onUnauthorized: expired,
   authHeaders,
   findDuplicate: (d) => (d.recordType === 'company' ? knownCompany(d) : knownPerson(d)),
   onSave: async (d) => {
@@ -1007,12 +1062,12 @@ $('#restore').onchange = async (e) => {
       () => save(plan.changes, '导入完成'),
     );
   } catch (e) {
-    toast(e.message);
+    if (before === snapshot) toast(e.message);
   }
 };
 async function action({ act, id, table: t }) {
   if (!snapshot) {
-    if (act === 'login') login();
+    if (['login', 'key-login', 'activate'].includes(act)) login(act);
     if (act === 'inquiry') inquiry(id);
     if (act === 'close') close();
     return;
@@ -1027,6 +1082,24 @@ async function action({ act, id, table: t }) {
       return renderView();
     case 'close':
       return close();
+    case 'invite':
+    case 'bind-owner':
+      return login(act);
+    case 'copy-invite': {
+      const code = $('#invite-code');
+      if (!code) return;
+      const current = session;
+      try {
+        await navigator.clipboard.writeText(`请打开 ${location.origin}/#workspace ，选择「首次受邀开通」，输入受邀账号并设置密码。一次性邀请码为 ${code.value} ，24 小时内有效，请勿转发。`);
+        if (current === session && code.isConnected) $('#error').textContent = '已复制，请私下转交给受邀人。';
+      } catch {
+        if (current === session && code.isConnected) {
+          code.select();
+          warn('请手动复制邀请码。');
+        }
+      }
+      return;
+    }
     case 'lock':
       return lock();
     case 'menu':
@@ -1161,9 +1234,11 @@ async function action({ act, id, table: t }) {
     case 'backup':
       return download('3HK-' + today() + '.backup.json', JSON.stringify(snapshot, null, 2));
     case 'sheet': {
+      const before = snapshot, source = data;
       const { workbook } = await import('./domain/exchange.js');
-      const buf = await workbook(data);
-      if (snapshot)
+      if (before !== snapshot) return;
+      const buf = await workbook(source);
+      if (before === snapshot)
         download(
           '3HK-' + today() + '.xlsx',
           buf,
@@ -1186,7 +1261,8 @@ async function action({ act, id, table: t }) {
 }
 document.addEventListener('click', (e) => {
   const target = e.target.closest('[data-act]');
-  if (target) action(target.dataset).catch((e) => warn(e.message));
+  const started = session;
+  if (target) action(target.dataset).catch((e) => { if (session === started) warn(e.message); });
 });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'filter') {
@@ -1220,6 +1296,16 @@ document.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('pagehide', lock);
+const ownerEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hub-owner') : null;
+ownerEvents?.addEventListener('message', ({ data }) => {
+  if (data === 'reset' && account?.owner) expired();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && account) {
+    if (Date.now() >= account.expires * 1000) expired();
+    else request('account', { action: 'status' }).catch(() => {}); // request locks on 401.
+  }
+});
 panel.addEventListener('close', () => {
   if (panel.open) return;
   if (panel.querySelector('#ai-panel')) analyst.cancel();

@@ -12,7 +12,7 @@
     "test:cards:browser": "playwright test -g 名片",
     "test:e2e": "playwright test",
     "start": "node server/local.mjs",
-    "test:server": "node --test tests/workspace.node.mjs tests/transfer.node.mjs",
+    "test:server": "node --test tests/workspace.node.mjs tests/transfer.node.mjs tests/tenant.node.mjs tests/accounts.node.mjs",
     "test:cloudflare": "node --test tests/cloudflare.node.mjs"
   },
   "dependencies": {

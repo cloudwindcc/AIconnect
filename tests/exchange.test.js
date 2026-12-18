@@ -218,3 +218,30 @@ describe('workspace JSON', () => {
     ).rejects.toThrow(/币种/);
   });
 });
+
+it('imports a chamber list and contacts together, preserving overlapping roles and distinct member numbers', async () => {
+  const book = new Excel.Workbook();
+  book.addWorksheet('会员名册').addRows([
+    ['会员姓名', '会员编号', '单位', '职务', '手机号', '电子邮箱'],
+    ['示例甲', '001', '示例企业', '经理', '000001', 'member@example.test'],
+    ['示例甲', '002', '另一家企业', '主管', '000002'],
+  ]);
+  book.addWorksheet('人脉').addRows([['姓名', '电话'], ['示例乙', '000003']]);
+  const file = await book.xlsx.writeBuffer();
+  const plan = await parseImport(file, 'chamber.xlsx', empty());
+  expect(plan.warnings).toEqual([]);
+  const records = apply(plan.changes);
+  expect(records.contacts).toHaveLength(3);
+  const members = records.contacts.filter((row) => row.member);
+  expect(members.map((m) => m.memberNo)).toEqual(['001','002']);
+  expect(members[0]).toMatchObject({
+    name: '示例甲', phone: '000001', organization: '示例企业', email: 'member@example.test', title: '经理',
+  });
+  expect((await parseImport(file, 'chamber.xlsx', records)).changes).toHaveLength(0);
+  members[0].advisor = true;
+  const snapshot = await workbook(records);
+  const restored = apply((await parseImport(snapshot, 'directory.xlsx', empty())).changes);
+  expect(restored.contacts).toHaveLength(3);
+  expect(restored.contacts.filter((r) => r.member)).toHaveLength(2);
+  expect(restored.contacts.find((r) => r.memberNo === '001').advisor).toBe(true);
+});

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, cpSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, cpSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,7 @@ const project = fileURLToPath(new URL('../', import.meta.url));
 const wrangler = join(project, 'node_modules/wrangler/bin/wrangler.js');
 
 test(
-  'Pages middleware, private workspace and public form work on isolated local D1',
+  'Pages middleware isolates owner, invited accounts and public submissions on local D1',
   { timeout: 60_000 },
   async (t) => {
     // Never load the active Wrangler file, account, .dev.vars or real database.
@@ -54,7 +54,11 @@ test(
     });
     cpSync(join(project, 'functions'), join(cwd, 'functions'), { recursive: true });
     cpSync(join(project, 'src/domain'), join(cwd, 'src/domain'), { recursive: true });
-    cpSync(join(project, 'migrations/0002_workspace.sql'), join(cwd, 'init.sql'));
+    const migrations = ['0002_workspace.sql', '0003_personal_spaces.sql', '0004_accounts.sql'];
+    writeFileSync(
+      join(cwd, 'init.sql'),
+      migrations.map((file) => readFileSync(join(project, 'migrations', file), 'utf8')).join('\n'),
+    );
     mkdirSync(join(cwd, 'dist'));
     writeFileSync(join(cwd, 'dist/index.html'), '<p>Test</p>');
     writeFileSync(
@@ -63,6 +67,7 @@ test(
         'name = "hub-pages-test"',
         'pages_build_output_dir = "dist"',
         'compatibility_date = "2026-06-21"',
+        'compatibility_flags = ["nodejs_compat"]',
         '[[d1_databases]]',
         'binding = "DB"',
         'database_name = "hub-pages-test"',
@@ -126,8 +131,9 @@ test(
       const res = await request('/api/' + path);
       assert.equal(res.status, 401, path);
     }
-    const headers = { authorization: 'Bearer ' + key, 'content-type': 'application/json', origin };
-    const read = () => request('/api/workspace', { headers });
+    const auth = (token) => ({ authorization: 'Bearer ' + token, 'content-type': 'application/json', origin });
+    const headers = auth(key);
+    const read = (token = key) => request('/api/workspace', { headers: auth(token) });
     const empty = await read();
     assert.equal(empty.status, 200, 'D1 unavailable. ' + logs.slice(-1000));
     assert.equal((await empty.json()).revision, 0);
@@ -159,7 +165,8 @@ test(
       }),
     });
     assert.equal(post.status, 201);
-    assert.equal((await (await read()).json()).data.inquiries.length, 1);
+    const original = await (await read()).json();
+    assert.equal(original.data.inquiries.length, 1);
     const scan = await request('/api/scan-business-card', {
       method: 'POST',
       headers,
@@ -167,5 +174,77 @@ test(
     });
     assert.equal(scan.status, 503);
     assert.match((await scan.json()).error, /手动/);
+
+    const account = (body, token) =>
+      request('/api/account', {
+        method: 'POST',
+        headers: token ? auth(token) : { 'content-type': 'application/json', origin },
+        body: JSON.stringify(body),
+      });
+    const password = randomBytes(16).toString('hex') + 'Aa1!';
+    const activate = async (identifier) => {
+      const invite = await account({ action: 'invite', identifier }, key);
+      assert.ok(invite.ok, 'Invite failed: ' + invite.status);
+      const { code } = await invite.json();
+      assert.ok(code);
+      const result = await account({ action: 'activate', identifier, code, password });
+      assert.ok(result.ok, 'Activation failed: ' + result.status);
+      const { token } = await result.json();
+      assert.ok(token);
+      const fresh = await read(token);
+      assert.equal(fresh.status, 200);
+      const snapshot = await fresh.json();
+      assert.equal(snapshot.revision, 0);
+      assert.deepEqual(Object.values(snapshot.data).flat(), []);
+      return token;
+    };
+    const savePersonal = async (token, name) => {
+      // Reuse the owner's IDs in both accounts, including a public inquiry ID.
+      const contact = { id: 'p0', name };
+      const inquiry = { id: original.data.inquiries[0].id, name };
+      const result = await request('/api/workspace', {
+        method: 'POST',
+        headers: auth(token),
+        body: JSON.stringify({
+          revision: 0,
+          changes: [
+            { table: 'contacts', record: contact },
+            { table: 'inquiries', record: inquiry },
+          ],
+        }),
+      });
+      assert.equal(result.status, 200);
+      const snapshot = await result.json();
+      assert.equal(snapshot.revision, 1);
+      assert.deepEqual(snapshot.data.contacts, [contact]);
+      assert.deepEqual(snapshot.data.inquiries, [inquiry]);
+      assert.deepEqual(snapshot.data.companies, []);
+      return snapshot;
+    };
+    const identifier = 'alice@example.test';
+    const alice = await activate(identifier);
+    for (const path of ['companies', 'companies/1', 'reports', 'export', 'import', 'advisors']) {
+      const denied = await request('/api/' + path, { headers: auth(alice) });
+      assert.ok([401, 403, 404].includes(denied.status), path + ' should be inaccessible');
+    }
+    const inbox = await request('/api/inquiry', { headers: auth(alice) });
+    assert.equal(inbox.status, 405);
+    const first = await savePersonal(alice, '甲');
+    const bob = await activate('bob@example.test');
+    const second = await savePersonal(bob, '乙');
+    assert.deepEqual(await (await read(alice)).json(), first);
+    assert.deepEqual(await (await read(bob)).json(), second);
+    assert.deepEqual(await (await read()).json(), original);
+
+    assert.ok((await account({ action: 'logout' }, alice)).ok);
+    assert.equal((await read(alice)).status, 401);
+    const login = await account({ action: 'login', identifier, password });
+    assert.ok(login.ok, 'Login failed: ' + login.status);
+    const { token } = await login.json();
+    assert.ok(token && token !== alice);
+    assert.deepEqual(await (await read(token)).json(), first);
+    assert.equal((await read(alice)).status, 401);
+    assert.deepEqual(await (await read(bob)).json(), second);
+    assert.deepEqual(await (await read()).json(), original);
   },
 );

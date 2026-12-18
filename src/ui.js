@@ -140,7 +140,7 @@ export const starMap = () => {
  ${pts.map(([x, y], i) => `<g transform="translate(${x},${y})">${[7, 4, 10, 12, 2, 15].includes(i) ? '<circle r="58" fill="url(#a)"/><circle r="15" stroke="#e2fbad" fill="none" opacity=".45"/>' : ''}<circle r="${i === 7 ? 10 : [4, 10, 12, 2, 15].includes(i) ? 6 : 3}" fill="${i % 3 === 1 ? '#def991' : '#daf5e2'}"/></g>`).join('')}</svg>`;
 };
 export function landing() {
-  return `<div class="landing"><header>${logo}${btn('login', '私人工作空间', 'LockKeyhole', 'light')}</header>
+  return `<div class="landing"><header>${logo}${btn('login', '登录个人空间', 'LockKeyhole', 'light')}</header>
  <main><div class="intro"><div><div class="kicker">3HK HUB　 /　 BUSINESS NETWORK</div><h1>跨境合作，<br>从一次好引荐开始。</h1><p>梳理拓展需求，核实当地渠道，安排双方认可的商务会谈。</p>
  <div class="row">${btn('inquiry', '提交需求', 'ArrowUpRight', 'lime', '提交需求')}${btn('inquiry', '提供资源', 'Layers', 'ghost', '提供资源')}</div></div>${starMap()}</div>
  <div class="public-grid">${[

@@ -1,6 +1,7 @@
 // Cloudflare Pages and the loopback service share the same boundary.
 // A header containing an email address is never proof of identity.
-export const verified = Symbol('authenticated owner');
+import { sessionActor, sessionToken } from './_sessions.js';
+export const verified = Symbol('authenticated workspace');
 
 export function reply(payload, status = 200) {
   return Response.json(payload, {
@@ -90,6 +91,26 @@ async function accessOwner(request, env) {
 }
 
 export async function authenticate(request, env) {
+  // Explicit credentials never fall back to an ambient Access identity.
+  if (request.headers.has('authorization')) {
+    const session = sessionToken(request);
+    if (session) {
+      try {
+        return await sessionActor(env.DB, session);
+      } catch {
+        return null;
+      }
+    }
+    return ownerKey(request, env);
+  }
+  try {
+    return await accessOwner(request, env);
+  } catch {
+    return null;
+  }
+}
+
+export async function ownerKey(request, env) {
   const digest = String(env.HUB_KEY_HASH || '').trim();
   const token = /^Bearer ([!-~]{32,512})$/i.exec(request.headers.get('authorization') || '')?.[1];
   if (token && /^[a-f0-9]{64}$/i.test(digest)) {
@@ -98,11 +119,7 @@ export async function authenticate(request, env) {
     for (let i = 0; i < 32; i++) diff |= actual[i] ^ parseInt(digest.slice(i * 2, i * 2 + 2), 16);
     if (diff === 0) return 'workspace-owner';
   }
-  try {
-    return await accessOwner(request, env);
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export function authRequired() {

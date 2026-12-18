@@ -1,6 +1,7 @@
 name = "aiconnect-demo"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-06-21"
+compatibility_flags = ["nodejs_compat"]
 
 # Keep Git branch previews disconnected from the live directory.
 [[env.production.d1_databases]]

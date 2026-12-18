@@ -8,6 +8,7 @@ import {
   verified,
   authenticate,
 } from './_gate.js';
+import { workspaceStore } from './_tenant.js';
 import { checkRateLimit } from './_shared.js';
 import { generate, textModel } from './_model.js';
 import { cleanText, evidenceFor } from './_evidence.js';
@@ -98,9 +99,11 @@ function normalized(answer, sources, question, standalone) {
 
 export async function onRequest({ request, env, data }) {
   if (!sameOrigin(request)) return reply({ error: '不接受跨站请求' }, 403);
-  if (!data?.[verified] && !(await authenticate(request, env))) return authRequired();
+  const actor = data?.[verified] || (await authenticate(request, env));
+  if (!actor) return authRequired();
   if (request.method !== 'POST') return reply({ error: '仅支持提交分析请求' }, 405);
   try {
+    const store = workspaceStore(env, actor);
     checkRateLimit(request, 16);
     const body = await readBody(request, 16000);
     const { mode, id, table } = body;
@@ -117,9 +120,7 @@ export async function onRequest({ request, env, data }) {
     if (!env.AI?.run) throw new InputError('当前环境未接入生成式模型，可继续使用本地功能。', 503);
     let inputs = { sources: [], context: {} };
     if (!note && !standalone) {
-      const { results } = await env.DB.prepare(
-        "SELECT 'revision' AS collection, COALESCE(MAX(revision),0) AS payload FROM hub_revisions UNION ALL SELECT collection,payload FROM hub_records",
-      ).all();
+      const { results } = await store.snapshot({ includeInquiries: false }).all();
       const raw = Object.create(null);
       for (const row of results) {
         if (row.collection === 'revision') {

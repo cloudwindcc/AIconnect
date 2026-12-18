@@ -8,6 +8,7 @@ import {
   sameOrigin,
   verified,
 } from './_gate.js';
+import { workspaceStore } from './_tenant.js';
 import { requiresReview } from '../../src/domain/review.js';
 
 const parties = ['contacts', 'companies'];
@@ -28,13 +29,6 @@ const collections = [
   'matches',
   'inquiries',
 ];
-
-// Read the data and revision in the same SQLite snapshot. Public inquiries are
-// append-only, carry server-generated IDs and cannot change existing records.
-const snapshotSQL = `
-  SELECT 'revision' AS collection, COALESCE(MAX(revision),0) AS payload FROM hub_revisions
-  UNION ALL SELECT collection,payload FROM hub_records
-  UNION ALL SELECT 'inquiries',payload FROM hub_inquiries`;
 
 function unpack(rows) {
   const data = Object.fromEntries(collections.map((name) => [name, []]));
@@ -160,6 +154,9 @@ function validateChanges(changes, data) {
     }
     if (record.archived != null && typeof record.archived !== 'boolean')
       throw new InputError('无效的归档标记');
+    if (table === 'contacts' && ((record.member != null && typeof record.member !== 'boolean') ||
+        (record.memberNo != null && typeof record.memberNo !== 'string')))
+      throw new InputError('无效的会员标记或会员编号');
     keys.add(key);
     index[table].set(id, record);
   }
@@ -210,17 +207,6 @@ function validateChanges(changes, data) {
   validateFees(index);
 }
 
-const saveSQL = `
-  INSERT INTO hub_records (collection,id,payload,revision)
-  SELECT json_extract(value,'$.table'),json_extract(value,'$.record.id'),json_extract(value,'$.record'),?
-  FROM json_each(?) WHERE 1
-  ON CONFLICT(collection,id) DO UPDATE SET payload=excluded.payload,revision=excluded.revision`;
-const saveInquiriesSQL = `
-  INSERT INTO hub_inquiries (id,payload)
-  SELECT json_extract(value,'$.record.id'),json_extract(value,'$.record')
-  FROM json_each(?) WHERE 1
-  ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`;
-
 const conflict = () =>
   reply({ error: '其他窗口已修改数据，请刷新后再提交。', code: 'revision_conflict' }, 409);
 
@@ -231,8 +217,8 @@ export async function onRequest(context) {
   if (!actor) return authRequired();
   if (!['GET', 'POST'].includes(request.method)) return reply({ error: '仅支持读取或提交' }, 405);
   try {
-    const db = env.DB;
-    const snapshot = unpack((await db.prepare(snapshotSQL).all()).results);
+    const store = workspaceStore(env, actor);
+    const snapshot = unpack((await store.snapshot().all()).results);
     if (request.method === 'GET') return reply(snapshot);
     const { revision, changes } = await readBody(request, 1_800_000);
     if (revision !== snapshot.revision) return conflict();
@@ -240,25 +226,12 @@ export async function onRequest(context) {
     // The revision's PRIMARY KEY rejects simultaneous writers even when both
     // initially read the same version. batch rolls back every row on error.
     const nextRevision = revision + 1;
-    const batch = [
-      db
-        .prepare('INSERT INTO hub_revisions (revision,actor,changed_count) VALUES (?,?,?)')
-        .bind(nextRevision, actor, changes.length),
-    ];
-    const records = changes.filter((c) => c.table !== 'inquiries');
-    const inquiries = changes.filter((c) => c.table === 'inquiries');
-    if (records.length) batch.push(db.prepare(saveSQL).bind(nextRevision, JSON.stringify(records)));
-    if (inquiries.length) batch.push(db.prepare(saveInquiriesSQL).bind(JSON.stringify(inquiries)));
-    batch.push(db.prepare(snapshotSQL));
+    const batch = [...store.writes(nextRevision, changes), store.snapshot()];
     try {
-      const results = await db.batch(batch);
+      const results = await env.DB.batch(batch);
       return reply(unpack(results.at(-1).results));
     } catch (error) {
-      const existing = await db
-        .prepare('SELECT revision FROM hub_revisions WHERE revision=?')
-        .bind(nextRevision)
-        .first();
-      if (existing) return conflict();
+      if (await store.hasRevision(nextRevision)) return conflict();
       throw error;
     }
   } catch (error) {

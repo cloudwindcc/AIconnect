@@ -24,6 +24,8 @@ const contact = [
   ['沟通偏好', 'preference', 25],
   ['网址', 'website', 28],
   ['地址', 'address', 30],
+  ['会员编号', 'memberNo', 19],
+  ['是否会员', 'member', 12, 'yesno'],
 ];
 const company = [
   ['公司名称', 'name', 28],
@@ -71,6 +73,7 @@ const signal = [
   ['暂停调用', 'blocked', 14, 'yesno'],
 ];
 const sheets = [
+  ['会员', 'contacts', contact],
   ['顾问', 'contacts', contact],
   ['公司', 'companies', company],
   ['其他人脉', 'contacts', contact],
@@ -124,7 +127,8 @@ export async function workbook(data) {
     const sheet = book.addWorksheet(title, { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
     sheet.columns = fields.map(([header, key, width]) => ({ header, key, width }));
     for (const item of visible[table]) {
-      if (table === 'contacts' && Boolean(item.advisor) !== (title === '顾问')) continue;
+      // A person can be both a member and an advisor. Export once, with both flags preserved.
+      if (table === 'contacts' && title !== (item.advisor ? '顾问' : item.member ? '会员' : '其他人脉')) continue;
       const record = project(table, item);
       sheet.addRow(
         fields.map(([, key, , type]) => {
@@ -189,7 +193,7 @@ function readCell(cell, type) {
   if (type === 'yesno') {
     if (/^(是|在任|true|1)$/i.test(text)) return true;
     if (/^(否|离任|false|0)$/i.test(text)) return false;
-    throw Error('在任列应为是、否或留空');
+    throw Error('此列应填是、否或留空');
   }
   if (!type) return text;
   if (typeof value !== 'number' && !/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(text))
@@ -217,7 +221,12 @@ function decodeSheet(sheet, fields, warnings) {
       顾问姓名: 'name',
       '国家/地区': 'region',
       国家或地区: 'region',
-      联系人姓名: '_contacts',
+      联系人姓名: fields === contact ? 'name' : '_contacts',
+      ...(fields === contact ? {
+        会员姓名: 'name', 会员号: 'memberNo', 会员ID: 'memberNo', 职务: 'title',
+        所在单位: 'organization', 单位: 'organization', 公司名称: 'organization', 公司: 'organization',
+        手机: 'phone', 手机号: 'phone', 手机号码: 'phone', 联系电话: 'phone', 电子邮箱: 'email',
+      } : {}),
     };
     const field =
       fields.find(([title]) => norm(title) === norm(cell.text)) ||
@@ -270,13 +279,14 @@ function checkShape(table, record) {
     if (record[key] != null && (!Number.isFinite(record[key]) || record[key] < 0))
       throw Error(labels[table] + '的 ' + key + ' 数值无效');
   }
-  for (const key of ['archived', 'current', 'advisor', 'noContact', 'blocked']) {
+  for (const key of ['archived', 'current', 'advisor', 'member', 'noContact', 'blocked']) {
     if (record[key] != null && typeof record[key] !== 'boolean')
       throw Error(labels[table] + '的 ' + key + ' 需要布尔值');
   }
   for (const key of [
     'name',
     'alias',
+    'memberNo',
     'title',
     'organization',
     'notes',
@@ -385,6 +395,13 @@ function preview(current) {
 function resolve(table, row, rows) {
   if (row.id) return row.id;
   const same = (a, b) => norm(a) === norm(b);
+  if (table === 'contacts' && row.memberNo) {
+    const members = rows(table).filter((x) => same(x.memberNo, row.memberNo));
+    if (members.length) {
+      const [match] = members;
+      return members.length === 1 && !match.archived && same(match.name, row.name) ? match.id : null;
+    }
+  }
   const compare = (x) => {
     if (table === 'affiliations')
       return (
@@ -394,6 +411,7 @@ function resolve(table, row, rows) {
       );
     if (table === 'needs' || table === 'resources')
       return x.ownerId === row.ownerId && same(x.name, row.name);
+    if (table === 'contacts' && row.memberNo && x.memberNo) return false;
     return same(x.name, row.name);
   };
   let hits = rows(table).filter(compare);
@@ -419,7 +437,9 @@ async function xlsxRows(buffer, plan) {
         title,
         title + '数据库',
         title + '库',
-        title === '顾问' ? 'advisors' : title === '其他人脉' ? '联系人' : table,
+        ...(title === '顾问' ? ['advisors']
+          : title === '其他人脉' ? ['联系人', '人脉', 'contacts']
+          : title === '会员' ? ['会员名册', '会员名单', '会员表', 'members'] : [table]),
       ].includes(s.name),
     );
     if (!sheet) continue;
@@ -427,6 +447,7 @@ async function xlsxRows(buffer, plan) {
     for (const { at, record: row } of decodeSheet(sheet, fields, warnings)) {
       const { _needs, _resources, _contacts, _contact, _owner, ...record } = row;
       if (title === '顾问') record.advisor = true;
+      if (title === '会员') record.member = true;
       if (!row.id && (table === 'affiliations' ? !row.contactId : !row.name)) {
         warnings.push(at + ' 缺少名称或标识，已跳过');
         continue;
@@ -459,7 +480,7 @@ async function xlsxRows(buffer, plan) {
         companies.push({ id, at, _needs, _resources, _contacts, summary: before(table, { id }) });
     }
   }
-  if (!recognized) throw Error('请使用顾问、公司、其他人脉、任职、需求或资源工作表');
+  if (!recognized) throw Error('请使用会员、顾问、公司、其他人脉、任职、需求或资源工作表');
 
   // Explicit detail rows take precedence. Summary cells can append entries
   // without replacing old project history or creating extra contacts.
