@@ -9,6 +9,7 @@ import { openLocalDatabase } from './sqlite.mjs';
 import { onRequest as workspace } from '../functions/api/workspace.js';
 import { onRequest as analysis } from '../functions/api/analysis.js';
 import { onRequest as inquiry } from '../functions/api/inquiry.js';
+import { onRequest as circles } from '../functions/api/circles.js';
 import { onRequest as account } from '../functions/api/account.js';
 import { onRequest as gate } from '../functions/api/_middleware.js';
 import { onRequestPost as scanCard } from '../functions/api/scan-business-card.js';
@@ -83,6 +84,7 @@ async function route(req, port, env, dist) {
   request.headers.delete('cf-connecting-ip');
   request.headers.delete('x-forwarded-for');
   const context = { env, request, data: {} };
+  if (path === '/api/circles') return circles(context);
   if (path === '/api/account') return account(context);
   if (path === '/api/workspace') return workspace(context);
   if (path === '/api/analysis') return analysis(context);

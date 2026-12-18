@@ -1,7 +1,7 @@
 import { authenticate, authRequired, reply, sameOrigin, verified } from './_gate.js';
 import { sessionToken } from './_sessions.js';
 
-const accountRoutes = new Set(['/api/workspace', '/api/analysis', '/api/scan-business-card']);
+const accountRoutes = new Set(['/api/circles', '/api/workspace', '/api/analysis', '/api/scan-business-card']);
 
 export async function onRequest(context) {
   const { request, env, data, next } = context;

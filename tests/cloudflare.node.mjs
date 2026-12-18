@@ -54,7 +54,7 @@ test(
     });
     cpSync(join(project, 'functions'), join(cwd, 'functions'), { recursive: true });
     cpSync(join(project, 'src/domain'), join(cwd, 'src/domain'), { recursive: true });
-    const migrations = ['0002_workspace.sql', '0003_personal_spaces.sql', '0004_accounts.sql'];
+    const migrations = ['0002_workspace.sql', '0003_personal_spaces.sql', '0004_accounts.sql', '0005_circle_grants.sql'];
     writeFileSync(
       join(cwd, 'init.sql'),
       migrations.map((file) => readFileSync(join(project, 'migrations', file), 'utf8')).join('\n'),
@@ -232,6 +232,38 @@ test(
     const first = await savePersonal(alice, '甲');
     const bob = await activate('bob@example.test');
     const second = await savePersonal(bob, '乙');
+    assert.equal((await request('/api/circles')).status, 401);
+    async function circle(token, body, expected = 200) {
+      const response = await request('/api/circles', {
+        headers: auth(token),
+        ...(body && { method: 'POST', body: JSON.stringify(body) }),
+      });
+      assert.equal(response.status, expected, 'circle ' + (body?.action || 'overview') + ': ' + logs.slice(-300));
+      return response.json();
+    }
+    await circle(alice, { action: 'profile', name: '甲商会' });
+    const code = (await circle(alice)).profile.code;
+    await circle(key, { action: 'apply', name: '个人', code, purpose: '会员活动' });
+    const id = (await circle(alice)).incoming[0].id;
+    await circle(bob, { action: 'preview', id }, 409);
+    assert.equal((await circle(key)).cards.length, 0);
+    const { cards, revision } = await circle(alice, { action: 'preview', id });
+    assert.deepEqual(cards.map((r) => r.id), ['p0']);
+    await circle(alice, { action: 'approve', id, revision, ids: ['p0'], days: 30 });
+    const circleState = await circle(key);
+    assert.deepEqual(circleState.cards.map((r) => r.name), ['甲']);
+    const cardId = circleState.cards[0].id;
+    assert.notEqual(cardId, 'p0');
+    assert.deepEqual((await circle(bob)).cards, []);
+    const intro = { action: 'introduce', cardId, grantId: id, reason: '请协助介绍' };
+    await circle(bob, intro, 409);
+    await circle(key, intro);
+    const message = (await circle(alice)).introductions[0];
+    await circle(alice, { action: 'reply', id: message.id, accept: true, reply: '可以' });
+    assert.equal((await circle(key)).introductions[0].status, 'accepted');
+    await circle(alice, { action: 'revoke', id });
+    assert.deepEqual((await circle(key)).cards, []);
+    await circle(key, intro, 409);
     assert.deepEqual(await (await read(alice)).json(), first);
     assert.deepEqual(await (await read(bob)).json(), second);
     assert.deepEqual(await (await read()).json(), original);

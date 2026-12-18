@@ -5,6 +5,7 @@ const migrations = [
   '0002_workspace.sql',
   '0003_personal_spaces.sql',
   '0004_accounts.sql',
+  '0005_circle_grants.sql',
 ].map((file) => readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
 
 export function openLocalDatabase(path) {

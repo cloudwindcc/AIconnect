@@ -33,6 +33,7 @@ const refused = (row) =>
     ].join(' '),
   );
 const active = (row, today) => !finished(row) && !refused(row) && (!row.expires || row.expires >= today);
+export { active as availableForMatching };
 const intersection = (a, b) => [...a].filter((key) => b.has(key));
 
 // Match capabilities, not topic co-occurrences in biographies or private notes.
@@ -52,6 +53,10 @@ const concepts = [
   ['存储器', /内存|存储器|\b(dram|ddr\d?|ram)\b/],
   ['硬件采购', /硬件采购|设备采购|采购.{0,5}(硬件|设备|零部件)|零部件采购|硬件供应|设备供应/],
   ['供应链', /供应链|supply chain/],
+  [
+    '采购认证',
+    /(?:采购|供应链).{0,8}(?:认证|资格证|考证)|\b(?:m|f)?cips\b|(?:procurement|supply chain).{0,18}(?:certification|qualification)/,
+  ],
   ['云服务', /云计算|云服务|云资源|cloud services?|cloud computing/],
   ['数据中心', /数据中心|机房|\bidc\b|data cent(er|re)/],
   ['机器人', /机器人|robotics?|具身智能/],
@@ -178,6 +183,7 @@ export function suggestMatches(data) {
       }
       if (request.keys.has('资产代币化') && !provider.keys.has('资产代币化') && !provider.keys.has('稳定币'))
         continue;
+      if (request.keys.has('采购认证') && !provider.keys.has('采购认证')) continue;
       if (/pre[ -]?ipo/.test(request.text) && /初创|a\s*轮/.test(provider.text)) continue;
       if (
         affiliations.some(

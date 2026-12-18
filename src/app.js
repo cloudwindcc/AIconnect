@@ -1,4 +1,5 @@
 import { accountDialog, inviteResult, accountSettings } from './accounts.js';
+import { createCircles } from './circles.js';
 import { escapeHtml as h } from './security/html.js';
 import { createBusinessCardScanner } from './business-card.js';
 import {
@@ -34,6 +35,7 @@ const nav = {
   resources: ['资源', 'Layers'],
   needs: ['需求', 'Target'],
   matches: ['匹配建议', 'Sparkles'],
+  circles: ['扩展匹配', 'Network'],
   deals: ['商机', 'BriefcaseBusiness'],
   finance: ['收入', 'Wallet'],
   assistant: ['AI 助理', 'MessagesSquare'],
@@ -59,6 +61,60 @@ let key = '',
   timer,
   session = 0,
   releaseGraph;
+let circleState = null, circleRequest = 0, circleTimer, circlePending = 0;
+const circles = createCircles({
+  request, modal, panel, toast: (message) => toast(message), getData: () => data,
+  isCurrent: (state) => !!snapshot && state === circleState,
+  refresh: () => page === 'circles' ? loadCircles() : goto('circles', 'manage'),
+  navigate: (next) => goto('circles', next),
+});
+
+function clearCircles() {
+  clearTimeout(circleTimer);
+  circleRequest++;
+  circleState = null;
+}
+function circleBadge(count) {
+  circlePending = count;
+  const button = $('#side [data-id=circles]');
+  if (button) {
+    button.querySelector('small')?.remove();
+    if (count) button.appendChild(document.createElement('small')).textContent = count;
+  }
+}
+async function checkInbox() {
+  const current = session;
+  try {
+    const summary = await request('circles?summary=1');
+    if (session === current && page !== 'circles') circleBadge(summary.pending);
+  } catch { /* The private workspace remains usable independently of sharing. */ }
+}
+async function loadCircles(background = false) {
+  if (!snapshot || page !== 'circles') return;
+  clearTimeout(circleTimer);
+  const seq = ++circleRequest, view = $('#view');
+  if (!background) view.innerHTML = blank('正在核对授权…');
+  try {
+    const state = await request('circles');
+    if (seq !== circleRequest || !view.isConnected) return;
+    if (!background || JSON.stringify(state) !== JSON.stringify(circleState)) {
+      if (background && panel.open) {
+        close();
+        toast('授权状态已变化，请核对后再操作。');
+      }
+      circleState = state;
+      circleBadge(state.incoming.filter((g) => g.status === 'pending').length);
+      circles.render(view, state, tab);
+    }
+    circleTimer = setTimeout(() => loadCircles(true), 30000);
+  } catch {
+    if (seq !== circleRequest || !view.isConnected) return;
+    clearCircles();
+    close();
+    view.innerHTML = section('暂时无法核对授权', '<p>为保护授权资料，已隐藏二级人脉。</p>' +
+      btn('go', '重新加载', 'RefreshCw', 'light', 'circles'));
+  }
+}
 const current = () => [...data.contacts, ...data.companies];
 const by = (t, id) => data[t]?.find((r) => r.id === id);
 const party = (id) => current().find((r) => r.id === id);
@@ -171,6 +227,8 @@ function expired() {
   toast('登录已过期，请重新登录。');
 }
 function lock() {
+  clearCircles();
+  circlePending = 0;
   revoke(key);
   account = null;
   clearTimeout(expiry);
@@ -243,6 +301,7 @@ function login(mode = 'login') {
     close();
     panel.innerHTML = '';
     render();
+    checkInbox();
   });
   panel.className = 'key-dialog';
   panel.querySelector('input')?.focus();
@@ -278,6 +337,7 @@ const pending = () =>
     .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
 const live = () => data.deals.filter((d) => !['已结项', '暂停', '未成交'].includes(d.stage));
 function render() {
+  clearCircles();
   analyst.cancel(true);
   releaseGraph?.();
   releaseGraph = null;
@@ -285,6 +345,7 @@ function render() {
     const n =
       k === 'tasks'
         ? pending().length
+        : k === 'circles' ? circlePending
         : k === 'inquiries'
           ? data.inquiries.filter((x) => x.status === '待审核').length
           : 0;
@@ -310,10 +371,12 @@ function render() {
   renderView();
 }
 function headActions() {
-  if (page === 'matches') return btn('priority-ai', 'AI 排优先级', 'Sparkles', 'primary');
+  if (page === 'matches') return btn('extended', '扩展匹配', 'Network', 'light') +
+    btn('priority-ai', 'AI 排优先级', 'Sparkles', 'primary');
   if (['contacts', 'companies', 'needs', 'resources', 'tasks', 'deals'].includes(page)) return quick(page);
   if (page === 'finance') return quick('engagements') + quick('payments', '登记收款', 'light');
-  if (page === 'graph') return quick('relationships') + quick('affiliations', '新增任职', 'light');
+  if (page === 'graph') return quick('relationships') + quick('affiliations', '新增任职', 'light') +
+    btn('go', '二级人脉', 'Network', 'light', 'circles');
   if (page === 'home')
     return (
       btn('review', '经营复盘', 'TrendingUp', 'light') +
@@ -323,6 +386,7 @@ function headActions() {
 }
 function renderView() {
   const view = $('#view');
+  if (page === 'circles') return loadCircles();
   if (page === 'graph') return (releaseGraph = mountGraph(view, data, matches, (t, id) => details(t, id)));
   if (page === 'home') view.innerHTML = home();
   else if (page === 'settings') view.innerHTML = settings();
@@ -640,6 +704,7 @@ function details(t, id) {
  ${(person || co) && !r.noContact && r.cadence !== '暂停' ? `<div class="ai-entry">${btn('profile-ai', 'AI 会前准备', 'Sparkles', 'light', id, t)}<small>用相关档案生成会面建议</small></div>` : ''}
  ${r.possibleDuplicateId ? `<p class="note">可能与 ${h(name(r.possibleDuplicateId))} 重复，核实前分开保留。</p>` : ''}
  ${t === 'introductions' ? `<p>${tag(canIntroduce(r, current()) ? '本次授权有效' : '请勿披露联系方式', canIntroduce(r, current()) ? 'mint' : 'gold')}</p>` : ''}
+ ${(person || co) && !r.noContact && r.cadence !== '暂停' ? `<div class="ai-entry">${btn('circle-apply', '申请扩展匹配授权', 'Network', 'light', id, t)}<small>对方同意后查看其授权的二级人脉</small></div>` : ''}
  <dl>${info(t, r, name)}</dl>${r.cardNotes ? `<p>${h(r.cardNotes)}</p>` : ''}
  ${r.sourceText ? `<details><summary>查看私有原文</summary><p>${h(r.sourceText)}</p></details>` : ''}
  ${connected.length ? related(person ? 'companies' : 'contacts', connected, false) : ''}
@@ -1072,6 +1137,17 @@ async function action({ act, id, table: t }) {
     if (act === 'close') close();
     return;
   }
+  if (act === 'circle-cancel') return close();
+  if (act === 'extended') return goto('circles', 'matches');
+  if (act === 'circle-apply' && page !== 'circles') {
+    const original = panel.querySelector('form'), seq = ++circleRequest;
+    const state = await request('circles?profile=1');
+    if (seq !== circleRequest || !original?.isConnected || !panel.open) return;
+    circleState = state;
+    return circles.apply(state, id);
+  }
+  if (act.startsWith('circle-') && page === 'circles' && circleState)
+    return circles.action(act, id, t, circleState);
   const r = t && by(t, id);
   const m = matches.find((m) => m.id === id);
   switch (act) {
@@ -1301,6 +1377,10 @@ ownerEvents?.addEventListener('message', ({ data }) => {
   if (data === 'reset' && account?.owner) expired();
 });
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && snapshot) {
+    if (page === 'circles') loadCircles(true);
+    else checkInbox();
+  }
   if (!document.hidden && account) {
     if (Date.now() >= account.expires * 1000) expired();
     else request('account', { action: 'status' }).catch(() => {}); // request locks on 401.

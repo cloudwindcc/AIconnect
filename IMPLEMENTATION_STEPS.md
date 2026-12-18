@@ -15,7 +15,7 @@ npm start
 
 ## Cloudflare Pages
 
-沿用现有 Git 集成和 D1 绑定。构建命令为 `npm run build`，输出目录 `dist`。预览环境不得使用生产密钥或真实数据。新环境使用独立 D1，依次执行 `migrations/` 的 0001 至 0004。现有 2.0 库在备份验证后追加 `0003_personal_spaces.sql` 和 `0004_accounts.sql`，保留原表。应用新版本前核对原库版本号、新表及索引。普通账号不可使用旧接口。
+沿用现有 Git 集成和 D1 绑定。构建命令为 `npm run build`，输出目录 `dist`。预览环境不得使用生产密钥或真实数据。新环境使用独立 D1，依次执行 `migrations/` 的 0001 至 0005。已有 0002 的库依次补齐 0003 至 0005。已启用邀请登录的库只需追加 `0005_circle_grants.sql`，保留原表。新表初始为空，禁止从同名联系人自动创建授权。应用新版本前核对原库版本号、新表及索引。普通账号不可使用旧接口。
 
 保留 `nodejs_compat` 启用 [Workers Node.js 加密接口](https://developers.cloudflare.com/workers/runtime-apis/nodejs/crypto/)。口令使用独立随机盐及 [OWASP 列出的 scrypt 参数](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt)，N 为 16384，r 为 8，p 为 5。发布时实测开通和登录。账号与 IP 的失败限额分别为 15 分钟 12 次与 80 次。会话和邀请码仅存摘要。D1 的原子写入使用 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)。
 

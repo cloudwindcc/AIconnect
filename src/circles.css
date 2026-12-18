@@ -1,0 +1,198 @@
+.circle-identity-bar {
+  background: #e6f0e4;
+  border: 1px solid #d4e5d5;
+  padding: 16px 20px;
+  border-radius: 16px;
+  gap: 14px;
+}
+.circle-identity-bar > div,
+.circle-identity,
+.circle-summary,
+.circle-card footer > span,
+.circle-form > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.circle-identity-bar p {
+  margin: 3px 0 0;
+  font-size: 13px;
+}
+.circle-identity > strong {
+  font-size: 17px;
+}
+.circle-identity .row {
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+#circle-code {
+  color: var(--green);
+  font: 14px/1.6 ui-monospace, monospace;
+  background: transparent;
+  width: 27ch;
+  border: 0;
+  padding: 0;
+}
+.circle-tabs {
+  flex-wrap: wrap;
+}
+.circle-body,
+.circle-form {
+  overflow-wrap: anywhere;
+}
+.circle-lists,
+.circle-filters,
+.circle-form,
+.circle-summary {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.circle-lists {
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  align-items: start;
+}
+.circle-filters {
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 22%) minmax(145px, 18%);
+  gap: 10px;
+}
+.circle-filters label {
+  position: relative;
+  justify-content: center;
+}
+.circle-filters svg {
+  position: absolute;
+  left: 13px;
+  color: var(--muted);
+}
+.circle-filters input {
+  padding-left: 40px;
+  font-size: 14px;
+}
+.circle-hint {
+  display: flex;
+  justify-content: space-between;
+  color: #53685d;
+  gap: 10px;
+  margin: 14px 0;
+  font-size: 13px;
+}
+.circle-hint output {
+  flex-shrink: 0;
+}
+.circle-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  justify-content: space-between;
+}
+.circle-heading {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.circle-summary {
+  gap: 6px;
+  color: #405c50;
+  font-size: 13px;
+}
+.circle-summary strong,
+.circle-entry strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.circle-summary b {
+  color: #587064;
+  font-weight: 500;
+  margin-right: 10px;
+}
+.circle-card footer {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: #466152;
+}
+.circle-body summary {
+  cursor: pointer;
+  color: var(--green);
+  padding: 5px 0;
+}
+.circle-entry {
+  padding: 12px 0;
+}
+.circle-entry + .circle-entry {
+  border-top: 1px solid var(--border);
+  padding-top: 18px;
+}
+.circle-entry small {
+  display: block;
+  margin-top: 4px;
+}
+.circle-entry p,
+.circle-quote {
+  white-space: pre-wrap;
+}
+.circle-quote {
+  background: #f2f6f0;
+  color: #425c4f;
+  padding: 12px 14px;
+  border-radius: 10px;
+}
+.circle-form p {
+  margin: 0;
+}
+.circle-form small {
+  font-size: 13px;
+  color: #54685e;
+}
+.circle-check {
+  gap: 12px;
+  flex-direction: row;
+  align-items: center;
+  cursor: pointer;
+}
+.circle-picks {
+  max-height: min(40dvh, 470px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.circle-picks > * {
+  padding: 12px;
+}
+.circle-picks > label {
+  align-items: flex-start;
+  border-bottom: 1px solid var(--border);
+}
+.circle-picks > label:has(input:checked) {
+  background: #edf6eb;
+}
+@media (max-width: 725px) {
+  #circle-code {
+    font-size: 13px;
+  }
+  .circle-identity-bar {
+    padding: 14px;
+  }
+  .circle-identity-bar button,
+  .circle-body button {
+    padding: 9px 10px;
+    font-size: 13px;
+  }
+  .circle-tabs {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .circle-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .circle-filters label {
+    grid-column: 1 / -1;
+  }
+  .circle-form input,
+  .circle-form select,
+  .circle-form textarea,
+  .circle-filters input {
+    font-size: 16px;
+  }
+}
