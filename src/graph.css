@@ -79,9 +79,8 @@
 .hg-legend .hg-lime {
   background: #c6df7a;
 }
-.hg-legend .hg-square {
+.hg-legend .hg-business {
   background: #82b4bd;
-  border-radius: 3px;
 }
 .hg-legend .hg-edge {
   background: none;
@@ -153,7 +152,7 @@
 .hg-node.advisor .hg-initial {
   fill: var(--m);
 }
-.hg-node.institution rect {
+.hg-node.institution .hg-company {
   fill: #cdeaf0;
 }
 .hg-ring {

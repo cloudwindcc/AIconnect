@@ -19,8 +19,9 @@ import {
 } from './domain/workspace.js';
 import { search, suggestMatches, parseNote, brief } from './domain/assistant.js';
 import { fields, field, extract, info, titleFor } from './forms.js';
-import { icon, btn, tag, blank, avatar, section, logo, landing, starMap } from './ui.js';
+import { icon, btn, tag, blank, avatar, section, logo, landing } from './ui.js';
 import { mountGraph } from './graph.js';
+import { mountHomeGraph } from './home-graph.js';
 import { assistantView, createAnalyst } from './analysis.js';
 
 const $ = (s) => document.querySelector(s),
@@ -389,8 +390,10 @@ function renderView() {
   const view = $('#view');
   if (page === 'circles') return loadCircles();
   if (page === 'graph') return (releaseGraph = mountGraph(view, data, matches, (t, id) => details(t, id)));
-  if (page === 'home') view.innerHTML = home();
-  else if (page === 'settings') view.innerHTML = settings();
+  if (page === 'home') {
+    view.innerHTML = home();
+    releaseGraph = mountHomeGraph(view.querySelector('.home-graph'), data, matches, details);
+  } else if (page === 'settings') view.innerHTML = settings();
   else if (page === 'assistant') {
     view.innerHTML = assistantView(query, answers(query));
     $('#question-form').onsubmit = (e) => {
@@ -444,11 +447,7 @@ function home() {
       Object.keys(balance).length ? '已扣除本月退款' : '尚无收费委托',
     ],
   ];
-  const start = account && !account.owner && !snapshot.revision
-    ? `<section class="box space-intro"><div><b>导入你的第一批会员和人脉</b><small>这个空间是空白的。选择 Excel 或 JSON 文件，预览后确认导入。</small></div>
-       ${btn('sheet', '下载空白模板', 'Download', 'light')}${btn('restore', '预览导入', 'Upload', 'primary')}</section>`
-    : '';
-  return `${start}<div class="stats">${stats.map(([id, k, n, g, s]) => `<button data-act="go" data-id="${id}" class="stat box"><span>${k}${icon(g, 20)}</span><strong>${h(n)}</strong><small>${h(s)}</small></button>`).join('')}</div>
+  return `<section class="home-graph" aria-label="关系图谱"></section><div class="stats">${stats.map(([id, k, n, g, s]) => `<button data-act="go" data-id="${id}" class="stat box"><span>${k}${icon(g, 20)}</span><strong>${h(n)}</strong><small>${h(s)}</small></button>`).join('')}</div>
  <div class="columns"><div>${section('优先行动', list.slice(0, 5).map(taskRow).join('') || blank('暂时没有待办事项'), go('tasks'))}
  ${section(
    '关系维护',
@@ -471,8 +470,7 @@ function home() {
      .join(''),
    go('needs'),
  )}</div>
- <div><section class="minihero">${starMap()}<div><small>NETWORK</small><h3>关系图谱</h3><p>从已知关系寻找引荐路径</p>${btn('go', '探索图谱', 'ArrowUpRight', 'lime reverse', 'graph')}</div></section>
- ${section(
+ <div> ${section(
    '推荐匹配',
    matches
      .slice(0, 3)

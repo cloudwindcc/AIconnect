@@ -2,79 +2,10 @@ import { Minus, Plus, Scan, createElement } from 'lucide';
 import { active, display, paths } from './domain/workspace.js';
 import { escapeHtml as h } from './security/html.js';
 import { icon } from './ui.js';
+import { network, edgeKey, short, kind, caption, initials } from './domain/network.js';
 import './graph.css';
 
 const graphIcon = (glyph) => createElement(glyph, { width: 16, height: 16, 'aria-hidden': 'true' }).outerHTML;
-const key = (a, b) => JSON.stringify([a, b].sort());
-const short = (text, limit) => {
-  let result = '';
-  for (const char of text) {
-    limit -= char.codePointAt(0) > 255 ? 1 : 0.57;
-    if (limit < 0) return result.slice(0, -1) + '…';
-    result += char;
-  }
-  return result;
-};
-const kind = (n) => (n.table === 'companies' ? '公司' : n.row.advisor ? '顾问' : '联系人');
-const caption = (n) => n.row.shortName || display(n.row);
-const initials = (n) =>
-  /^[a-z]/i.test(caption(n)) ? caption(n).slice(0, 2).toUpperCase() : [...caption(n)][0];
-
-function network(data, matches) {
-  const nodes = new Map();
-  for (const table of ['contacts', 'companies']) {
-    for (const row of data[table]) nodes.set(row.id, { id: row.id, row, table, links: [] });
-  }
-  const links = new Map();
-  function add(a, b, detail, suggestion = false) {
-    if (!nodes.has(a) || !nodes.has(b) || a === b) return;
-    const id = key(a, b);
-    if (!links.has(id)) {
-      const edge = { id, a, b, facts: [], suggestions: [] };
-      links.set(id, edge);
-      nodes.get(a).links.push(edge);
-      nodes.get(b).links.push(edge);
-    }
-    const edge = links.get(id);
-    if (suggestion) edge.suggestions.push(detail);
-    else edge.facts.push(detail);
-  }
-  // Unlinked or historical appointments stay in the profile, not the path graph.
-  for (const f of data.affiliations) if (f.current === true) add(f.contactId, f.companyId, f.title || '任职');
-  for (const r of data.relationships) {
-    if (r.kind && !/推断|推测|待核实|候选/.test(r.kind)) add(r.fromId, r.toId, r.kind);
-  }
-  const needs = new Map(data.needs.map((x) => [x.id, x]));
-  const resources = new Map(data.resources.map((x) => [x.id, x]));
-  for (const m of matches || []) {
-    const need = needs.get(m.needId),
-      resource = resources.get(m.resourceId);
-    if (need && resource)
-      add(need.ownerId, resource.ownerId, { need, resource, restricted: m.restricted }, true);
-  }
-  for (const node of nodes.values()) {
-    node.jobs = data.affiliations.filter((f) => f.contactId === node.id);
-    node.facts = node.links.filter((e) => e.facts.length).length;
-    const r = node.row;
-    node.search = [
-      display(r),
-      r.shortName,
-      r.alias,
-      r.organization,
-      r.title,
-      r.city,
-      r.regions,
-      r.region,
-      r.industry,
-      r.industries,
-      r.capabilities,
-      ...node.jobs.flatMap((f) => [f.organization, f.title]),
-    ]
-      .join(' ')
-      .toLowerCase();
-  }
-  return { nodes, edges: [...links.values()] };
-}
 
 // A bounded grid keeps labels apart. Fill central cells first, pulling connected
 // nodes toward their already-placed neighbours without an animation loop.
@@ -124,6 +55,26 @@ function layout(nodes, edges, w, h) {
 export function mountGraph(element, raw, matches, onSelect) {
   const data = active(raw);
   const { nodes, edges } = network(data, matches);
+  for (const node of nodes.values()) {
+    node.jobs = data.affiliations.filter((f) => f.contactId === node.id);
+    const r = node.row;
+    node.search = [
+      display(r),
+      r.shortName,
+      r.alias,
+      r.organization,
+      r.title,
+      r.city,
+      r.regions,
+      r.region,
+      r.industry,
+      r.industries,
+      r.capabilities,
+      ...node.jobs.flatMap((f) => [f.organization, f.title]),
+    ]
+      .join(' ')
+      .toLowerCase();
+  }
   const all = [...nodes.values()];
   const initial = [...all].sort((a, b) => b.facts - a.facts || b.links.length - a.links.length)[0];
   const options = all
@@ -150,7 +101,7 @@ export function mountGraph(element, raw, matches, onSelect) {
       <div class="hg-body">
         <section class="hg-main">
           <div class="hg-legend">
-            <span><i></i>联系人</span><span><i class="hg-lime"></i>顾问</span><span><i class="hg-square"></i>公司</span>
+            <span><i></i>联系人</span><span><i class="hg-lime"></i>顾问</span><span><i class="hg-business"></i>公司</span>
             <span><i class="hg-edge"></i>记录关系</span><span class="hg-proposed"><i class="hg-edge"></i>候选匹配</span>
           </div>
           <div class="hg-stage">
@@ -254,7 +205,7 @@ export function mountGraph(element, raw, matches, onSelect) {
         const { x, y, r } = assigned.get(n.id);
         const company = n.table === 'companies';
         const shape = company
-          ? `<rect x="${-r}" y="${-r}" width="${2 * r}" height="${2 * r}" rx="${r * 0.55}"></rect>
+          ? `<circle class="hg-company" r="${r}"></circle>
              <g transform="translate(${-r * 0.65},${-r * 0.65})">${icon('Building2', r * 1.3)}</g>`
           : `<circle r="${r}"></circle><text class="hg-initial" dy=".35em" font-size="${r * 0.82}">${h(initials(n))}</text>`;
         return `<g class="hg-node ${company ? 'institution' : n.row.advisor ? 'advisor' : 'person'}" data-node="${h(n.id)}"
@@ -274,7 +225,7 @@ export function mountGraph(element, raw, matches, onSelect) {
 
   function highlight() {
     const route = routes[routeIndex] || [];
-    const via = new Set(route.slice(1).map((id, i) => key(route[i], id)));
+    const via = new Set(route.slice(1).map((id, i) => edgeKey(route[i], id)));
     const context = new Set(route.length ? route : [selected]);
     const lines = svg.querySelectorAll('.hg-line');
     links.forEach((e, i) => {

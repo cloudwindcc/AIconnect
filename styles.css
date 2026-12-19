@@ -231,8 +231,7 @@ label {
 .landing header {
   height: 96px;
 }
-.intro,
-.minihero {
+.intro {
   background: radial-gradient(circle at 70% 25%, #34624b, transparent 58%), #123b2f;
   border-radius: 22px;
   overflow: hidden;
@@ -253,8 +252,7 @@ label {
   transform: translateY(-50%);
   pointer-events: none;
 }
-.intro > div,
-.minihero > div {
+.intro > div {
   position: relative;
   z-index: 1;
 }
@@ -270,16 +268,12 @@ label {
   color: var(--muted);
   font-weight: 550;
 }
-.intro .kicker,
-.minihero small {
+.intro .kicker {
   color: var(--lime);
   letter-spacing: 2px;
 }
-.intro p,
-.minihero p {
-  color: #d1e0d4;
-}
 .intro p {
+  color: #d1e0d4;
   font-size: 16px;
   margin: 19px 0 32px;
 }
@@ -499,26 +493,6 @@ hr {
 }
 .boxhead input {
   width: min(48%, 260px);
-}
-.minihero {
-  padding: 23px 25px;
-  border-radius: 16px;
-}
-.minihero h3 {
-  font-size: 22px;
-  margin-top: 8px;
-}
-.minihero p {
-  font-size: 13px;
-  margin: 2px 0 18px;
-}
-.minihero button {
-  font-size: 13px;
-  padding: 8px 12px;
-}
-.minihero .constellation {
-  width: 68%;
-  right: -18%;
 }
 .line {
   display: flex;
@@ -1264,19 +1238,4 @@ summary {
 }
 #invite-code {
   font: 14px ui-monospace, monospace;
-}
-.space-intro {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 18px;
-  background: #eef7ee;
-}
-.space-intro div {
-  flex: 1 1 220px;
-}
-.space-intro small {
-  display: block;
-  margin-top: 4px;
 }
