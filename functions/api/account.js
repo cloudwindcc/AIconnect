@@ -15,7 +15,7 @@ function normalize(value) {
     if (/^(?:861[3-9]\d{9}|852\d{8})$/.test(phone)) phone = '+' + phone;
     if (/^\+[1-9]\d{7,14}$/.test(phone)) return phone;
   }
-  throw new InputError('请输入邮箱或手机号码，其他地区请加国际区号。');
+  throw new InputError('请核对邮箱或手机号。内地填 11 位，香港填 8 位，均无需加区号。其他地区请加国际区号。');
 }
 
 function passwordFrom(body) {

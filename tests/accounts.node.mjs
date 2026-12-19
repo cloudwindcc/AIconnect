@@ -70,6 +70,53 @@ test('accounts normalize email and phone identifiers, reject malformed inputs an
   assert.equal(session.owner, false);
 });
 
+for (const [region, local, international] of [
+  ['mainland China', '13800000000', '+8613800000000'],
+  ['Hong Kong', '91234567', '+85291234567'],
+]) {
+  test(`${region} members can be invited, activate and sign back in with only a local number`, async (t) => {
+    const { DB, key, actor, call, invite, login } = fixture(t);
+    const invitation = await invite(local);
+    assert.equal(invitation.identifier, international);
+    const activation = { action: 'activate', identifier: local, code: invitation.code, password };
+    const session = await call(activation);
+    const original = await actor(session.token);
+    assert.match(original, /^user:/);
+    await call({ action: 'logout' }, session.token);
+    assert.equal(await actor(session.token), null);
+    for (const phone of [local, international]) {
+      const result = await login(phone);
+      assert.equal(result.identifier, international);
+      assert.equal(result.owner, false);
+      assert.equal(await actor(result.token), original);
+      await call({ action: 'invite', identifier: phone }, key, 409);
+      await call({ ...activation, identifier: phone }, undefined, 401);
+    }
+    assert.equal((await DB.prepare('SELECT COUNT(*) AS n FROM hub_accounts').first()).n, 1);
+  });
+
+  test(`${region} local and international numbers bind and reset the same original workspace`, async (t) => {
+    const { DB, key, actor, call, login } = fixture(t);
+    const binding = { action: 'bind-owner', identifier: local, password };
+    const bound = await call(binding, key);
+    assert.equal(bound.identifier, international);
+    const before = await DB.prepare('SELECT id FROM hub_accounts WHERE owner=1').first();
+    const localLogin = await login(local);
+    const internationalLogin = await login(international);
+    for (const session of [localLogin, internationalLogin]) {
+      assert.equal(session.owner, true);
+      assert.equal(await actor(session.token), 'workspace-owner');
+    }
+    await call({ ...binding, identifier: international, password: nextPassword }, key);
+    assert.equal(await actor(localLogin.token), null);
+    assert.equal(await actor(internationalLogin.token), null);
+    assert.equal(await actor((await login(local, nextPassword)).token), 'workspace-owner');
+    await call({ action: 'invite', identifier: local }, key, 409);
+    const { results } = await DB.prepare('SELECT id FROM hub_accounts').all();
+    assert.deepEqual(results, [before]);
+  });
+}
+
 test('expired, superseded and consumed invitations cannot be used to activate or replace an account', async (t) => {
   const { DB, key, call, invite, activate, login } = fixture(t);
   const first = await invite();

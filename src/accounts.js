@@ -1,10 +1,14 @@
 import { btn, icon, section } from './ui.js';
 import { escapeHtml as h } from './security/html.js';
 
+// Display local numbers without changing the canonical identifier used by the server.
+export const displayIdentifier = (value = '') =>
+  value.replace(/^\+86(1[3-9]\d{9})$/, '$1').replace(/^\+852(\d{8})$/, '$1');
+
 const identifier = (autocomplete = 'username') => `<label>邮箱或手机号
   <input name="identifier" required autocomplete="${autocomplete}" autocapitalize="none" spellcheck="false"
-  maxlength="254" placeholder="邮箱、内地或香港手机号" autofocus></label>`;
-const phoneHint = '<small>8 位号码按香港处理，其他地区请带国际区号。</small>';
+  aria-describedby="phone-hint" maxlength="254" placeholder="输入邮箱或手机号" autofocus></label>
+  <small id="phone-hint">内地手机号填 11 位，香港手机号填 8 位，均无需加区号。</small>`;
 const password = (create) => `<label>${create ? '设置密码' : '密码'}
   <input name="password" type="password" required maxlength="256" minlength="15"
   placeholder="${create ? '至少 15 个字符，建议用长短语' : '输入密码'}"
@@ -28,13 +32,13 @@ export function accountDialog(mode, modal, submitForm) {
       ${submit(action)}${back}`;
   } else if (mode === 'invite') {
     layout = `<p>为受邀人开通独立的空白空间。请自行核实身份，再把邀请码交给本人。重新生成会使旧码失效。</p>
-      ${identifier('off')}${phoneHint}${submit(action)}`;
+      ${identifier('off')}${submit(action)}`;
   } else if (mode === 'bind-owner') {
     layout = `<p>请填写你自己的账号。它可以访问当前全部资料。再次绑定同一账号将重设密码并退出该账号的其他会话，原密钥继续有效。</p>
-      ${identifier()}${phoneHint}${password(true)}${submit(action)}`;
+      ${identifier()}${password(true)}${submit(action)}`;
   } else if (mode === 'activate') {
     layout = `<p>填写受邀时使用的账号。开通后可导入自己的会员和人脉。</p>
-      ${identifier()}${phoneHint}<label>一次性邀请码<input name="code" required autocomplete="one-time-code"
+      ${identifier()}<label>一次性邀请码<input name="code" required autocomplete="one-time-code"
       autocapitalize="none" spellcheck="false" placeholder="粘贴邀请人提供的代码"></label>
       ${password(true)}${submit(action)}${back}`;
   } else {
@@ -45,7 +49,7 @@ export function accountDialog(mode, modal, submitForm) {
 }
 
 export function inviteResult({ identifier, code }) {
-  return `<div class="key-login"><p>仅供 <b>${h(identifier)}</b> 开通独立空间。邀请码在 24 小时内有效，只能使用一次。</p>
+  return `<div class="key-login"><p>仅供 <b>${h(displayIdentifier(identifier))}</b> 开通独立空间。邀请码在 24 小时内有效，只能使用一次。</p>
     <label>一次性邀请码<input readonly id="invite-code" value="${h(code)}" autocomplete="off"></label>
     ${btn('copy-invite', '复制开通说明和邀请码', 'Copy', 'primary')}
     <small>系统不会自动发送邮件或短信。请通过已核实的联系方式私下转交。</small></div>`;
@@ -53,7 +57,7 @@ export function inviteResult({ identifier, code }) {
 
 export function accountSettings(account) {
   return section('登录账号',
-    `<p>${account ? h(account.identifier) : '原空间密钥'} · ${account && !account.owner ? '个人空间' : '原空间'}</p>
+    `<p>${account ? h(displayIdentifier(account.identifier)) : '原空间密钥'} · ${account && !account.owner ? '个人空间' : '原空间'}</p>
      <p>本空间的会员、人脉与 AI 分析仅使用本账号的资料。刷新或退出后需要重新登录。</p>
      <div class="row wrap">
        ${!account ? btn('bind-owner','绑定我的账号','LockKeyhole','light') : ''}

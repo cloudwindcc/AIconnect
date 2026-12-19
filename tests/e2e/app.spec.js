@@ -58,7 +58,8 @@ test('邮箱和手机账号分开导入会员，同一浏览器切换后仅显�
   test.setTimeout(45000);
   const accounts = [
     { identifier: 'member@example.test', name: '邮箱账号会员' },
-    { identifier: '+85251234567', name: '手机账号会员' },
+    { identifier: '51234567', name: '香港手机账号会员' },
+    { identifier: '13800000000', name: '内地手机账号会员' },
   ];
   const lock = async () => {
     await page.locator('#view [data-act=lock]').click();
@@ -72,15 +73,17 @@ test('邮箱和手机账号分开导入会员，同一浏览器切换后仅显�
       await page.locator('[data-act=activate]').click();
       await page.fill('#panel [name=code]', code);
     }
+    await expect(page.locator('#phone-hint')).toContainText('均无需加区号');
     await page.fill('#panel [name=identifier]', identifier);
     await page.fill('#panel [name=password]', password);
     await fits(page);
     await submit(page);
     await expect(page.locator('.heading')).toContainText('今日工作台');
+    await expect(page.locator('#side .account b')).toHaveText(identifier);
     await go(page, 'contacts');
     await expect(page.locator('#records .record')).toHaveCount(code ? 0 : 1);
   };
-  // Identical record IDs in all three workspaces must not overwrite one another.
+  // Identical record IDs in different workspaces must not overwrite one another.
   const owner = { id: 'p1', name: '业主专属联系人' };
   const ownerLogin = { identifier: 'owner@example.test', password: randomBytes(16).toString('hex') + 'Aa7!' };
   await site.api([{ table: 'contacts', record: owner }]);
@@ -96,6 +99,7 @@ test('邮箱和手机账号分开导入会员，同一浏览器切换后仅显�
     await page.fill('#panel [name=identifier]', account.identifier);
     await submit(page);
     await expect(page.locator('#invite-code')).toBeVisible();
+    await expect(page.locator('#panel .key-login b')).toHaveText(account.identifier);
     account.code = await page.inputValue('#invite-code');
     expect(account.code).toBeTruthy();
     account.password = randomBytes(16).toString('hex') + 'Aa7!';

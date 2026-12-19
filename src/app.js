@@ -1,4 +1,4 @@
-import { accountDialog, inviteResult, accountSettings } from './accounts.js';
+import { accountDialog, inviteResult, accountSettings, displayIdentifier } from './accounts.js';
 import { createCircles } from './circles.js';
 import { escapeHtml as h } from './security/html.js';
 import { createBusinessCardScanner } from './business-card.js';
@@ -362,7 +362,8 @@ function render() {
     timeZone: 'Asia/Hong_Kong',
   });
   document.title = nav[page][0] + ' · 3HK Hub';
-  app.innerHTML = `<div class="workspace"><aside id="side">${logo}<nav>${items}</nav><div class="account">${icon('ShieldCheck')}<div><b title="${h(account?.identifier)}">${h(account?.identifier || '原空间 · 密钥登录')}</b><small>${location.hostname === '127.0.0.1' ? '本机数据库' : '云端数据库'} · ${account && !account.owner ? '个人空间' : '原空间'}</small></div>${btn('lock', '锁定', 'LockKeyhole', 'solo')}</div></aside>
+  const accountLabel = h(displayIdentifier(account?.identifier) || '原空间 · 密钥登录');
+  app.innerHTML = `<div class="workspace"><aside id="side">${logo}<nav>${items}</nav><div class="account">${icon('ShieldCheck')}<div><b title="${accountLabel}">${accountLabel}</b><small>${location.hostname === '127.0.0.1' ? '本机数据库' : '云端数据库'} · ${account && !account.owner ? '个人空间' : '原空间'}</small></div>${btn('lock', '锁定', 'LockKeyhole', 'solo')}</div></aside>
  <div class="scrim" data-act="menu"></div><main class="main"><header class="top">${btn('menu', '菜单', 'Menu', 'solo mobile')}<span class="crumb">工作空间　 /　 <b>${nav[page][0]}</b></span>
  <div class="tools">${btn('search', '搜索人脉与业务', 'Search', 'searchbar')}${btn('refresh', '刷新', 'RefreshCw', 'solo desktop')}${btn('scan', '名片扫描', 'ScanLine', 'light scan')}${btn('quick', '快速记录', 'Plus', 'primary')}</div></header>
  <div class="content"><div class="heading"><div><div class="kicker">${page === 'home' ? date : '3HK HUB　 /　 ' + h(nav[page][0])}</div>
