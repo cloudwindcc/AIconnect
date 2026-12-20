@@ -210,18 +210,13 @@ label {
   justify-content: space-between;
 }
 .logo {
-  font-size: 23px;
-  font-weight: 750;
-  letter-spacing: -0.7px;
-  gap: 5px;
+  width: 139.2px;
+  min-width: 0;
 }
 .logo img {
-  width: 36px;
-  height: 36px;
-  margin-right: 4px;
-}
-.logo span {
-  font-weight: 500;
+  display: block;
+  width: 100%;
+  height: auto;
 }
 .landing {
   max-width: 1300px;
@@ -322,7 +317,8 @@ label {
 #side .logo {
   height: 83px;
   flex-shrink: 0;
-  padding-left: 9px;
+  width: 130.75px;
+  padding-left: 7px;
 }
 nav {
   flex: 1;
@@ -1110,7 +1106,7 @@ summary {
     height: 78px;
   }
   .landing .logo {
-    font-size: 20px;
+    width: clamp(99px, 31vw, 118.6px);
   }
   .landing header button {
     padding: 9px 10px;

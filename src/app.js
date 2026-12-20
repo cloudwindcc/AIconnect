@@ -261,7 +261,7 @@ function lock() {
   panel.innerHTML = '';
   scanner.close();
   app.innerHTML = landing();
-  document.title = '3HK Hub · 人脉与商务协作';
+  document.title = '際會 · 3HK｜人脉与商务协作';
 }
 function login(mode = 'login') {
   accountDialog(mode, modal, async (form) => {
@@ -375,12 +375,12 @@ function render() {
     weekday: 'long',
     timeZone: 'Asia/Hong_Kong',
   });
-  document.title = nav[page][0] + ' · 3HK Hub';
+  document.title = nav[page][0] + '｜際會 · 3HK';
   const accountLabel = h(displayIdentifier(account?.identifier) || '原空间 · 密钥登录');
   app.innerHTML = `<div class="workspace"><aside id="side">${logo}<nav>${items}</nav><div class="account">${icon('ShieldCheck')}<div><b title="${accountLabel}">${accountLabel}</b><small>${location.hostname === '127.0.0.1' ? '本机数据库' : '云端数据库'} · ${account && !account.owner ? '个人空间' : '原空间'}</small></div>${btn('lock', '锁定', 'LockKeyhole', 'solo')}</div></aside>
  <div class="scrim" data-act="menu"></div><main class="main"><header class="top">${btn('menu', '菜单', 'Menu', 'solo mobile')}<span class="crumb">工作空间　 /　 <b>${nav[page][0]}</b></span>
  <div class="tools">${btn('search', '搜索人脉与业务', 'Search', 'searchbar')}${btn('refresh', '刷新', 'RefreshCw', 'solo desktop')}${btn('scan', '名片扫描', 'ScanLine', 'light scan')}${btn('quick', '快速记录', 'Plus', 'primary')}</div></header>
- <div class="content"><div class="heading"><div><div class="kicker">${page === 'home' ? date : '3HK HUB　 /　 ' + h(nav[page][0])}</div>
+ <div class="content"><div class="heading"><div><div class="kicker">${page === 'home' ? date : '際會 · 3HK　 /　 ' + h(nav[page][0])}</div>
  <h1>${page === 'home' ? '今日工作台' : nav[page][0]}</h1></div><div class="row">${headActions()}</div></div><div id="view"></div></div></main>
  <div class="bottom">${button('home')}${button('contacts')}${btn('quick', '快速记录', 'Plus', 'solo primary')}${button('deals')}${button('assistant')}</div></div>`;
   renderView();

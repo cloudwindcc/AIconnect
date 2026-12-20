@@ -103,7 +103,7 @@ export const icon = (name, size = 18) =>
     'stroke-width': 1.8,
     'aria-hidden': 'true',
   }).outerHTML;
-export const logo = `<div class="logo"><img src="/mark.svg" alt="">3HK <span>Hub</span></div>`;
+export const logo = `<div class="logo"><img src="/jihui.svg" width="464" height="200" alt="際會 · 3HK"></div>`;
 export const btn = (action, label, glyph, cls = '', id = '', table = '') =>
   `<button type="button" class="${cls}" data-act="${action}" data-id="${h(id)}" data-table="${h(table)}" aria-label="${h(label)}">${glyph ? icon(glyph) : ''}${cls.includes('solo') ? '' : h(label)}</button>`;
 export const tag = (value, cls = '') => (value ? `<span class="tag ${cls}">${h(value)}</span>` : '');
@@ -141,7 +141,7 @@ export const starMap = () => {
 };
 export function landing() {
   return `<div class="landing"><header>${logo}${btn('login', '登录个人空间', 'LockKeyhole', 'light')}</header>
- <main><div class="intro"><div><div class="kicker">3HK HUB　 /　 BUSINESS NETWORK</div><h1>跨境合作，<br>从一次好引荐开始。</h1><p>梳理拓展需求，核实当地渠道，安排双方认可的商务会谈。</p>
+ <main><div class="intro"><div><div class="kicker">3HK　 /　 BUSINESS NETWORK</div><h1>跨境合作，<br>从一次好引荐开始。</h1><p>梳理拓展需求，核实当地渠道，安排双方认可的商务会谈。</p>
  <div class="row">${btn('inquiry', '提交需求', 'ArrowUpRight', 'lime', '提交需求')}${btn('inquiry', '提供资源', 'Layers', 'ghost', '提供资源')}</div></div>${starMap()}</div>
  <div class="public-grid">${[
    ['Globe2', '市场与渠道', '明确目标市场，筛选符合业务条件的经销商与渠道伙伴。'],
@@ -150,5 +150,5 @@ export function landing() {
  ]
    .map(([g, title, s]) => `<article>${icon(g, 25)}<h3>${title}</h3><p>${s}</p></article>`)
    .join('')}</div>
- <footer><span>3HK Hub　·　AIconnect 2.0</span>${btn('inquiry', '申请合作', 'ArrowUpRight', 'link', '申请合作')}</footer></main></div>`;
+ <footer><span>際會 · 3HK　 /　 AIconnect 2.0</span>${btn('inquiry', '申请合作', 'ArrowUpRight', 'link', '申请合作')}</footer></main></div>`;
 }

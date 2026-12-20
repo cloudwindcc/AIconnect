@@ -136,7 +136,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     ai: process.env,
   });
   server.listen(Number(process.env.PORT || 4763), '127.0.0.1', () => {
-    console.log('3HK Hub · http://127.0.0.1:' + server.address().port + '/');
+    console.log('際會 · 3HK · http://127.0.0.1:' + server.address().port + '/');
   });
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close());
 }
