@@ -1,13 +1,21 @@
 import { escapeHtml as h } from './security/html.js';
 import { stages, display, split, labels } from './domain/workspace.js';
+import { capitalRoles, matchTypes, scenarios } from './domain/business-fields.js';
+import { signalContext, unitDirectory } from './domain/business.js';
 
 const currency = 'CNY|HKD|USD|EUR|PHP|SGD|AED|PGK';
 const note = 'notes:备注:area',
-  owner = 'ownerId:关联人或公司:@party';
+  owner = 'ownerId:关联人、企业或组织:@party';
 const grant = '待确认|同意|拒绝|已撤回';
-const signal = [
+const signal = (table) => [
   'name:事项:text!',
   owner + '!',
+  'companyId:所属企业或组织:@companies',
+  'businessUnit:业务板块',
+  'scenario:业务场景:' + scenarios.join('|'),
+  'matchType:匹配类型:' + matchTypes.join('|'),
+  'capitalRole:资金角色:' + capitalRoles[table].join('|'),
+  'capitalStage:融资阶段',
   'tags:行业与能力标签:list',
   'regions:适用地区:list',
   'status:核实状态:待核实|已陈述|已确认|已关闭',
@@ -51,12 +59,13 @@ export const fields = {
     note,
   ],
   companies: [
-    'name:公司名称',
+    'name:企业或组织名称',
     'shortName:简称',
     'region:地区',
     'city:城市',
     'industry:行业',
     'mainBusiness:主营业务',
+    'businessUnits:业务板块:list',
     'revenue:收入规模（亿人民币）:yi',
     'employeeCount:员工数:int',
     'stage:阶段',
@@ -66,16 +75,17 @@ export const fields = {
   ],
   affiliations: [
     'contactId:联系人:@contacts!',
-    'companyId:关联公司:@companies',
+    'companyId:关联企业或组织:@companies',
+    'businessUnit:业务板块',
     'organization:任职单位',
     'title:职务',
     'current:任职状态:tri',
     note,
   ],
   relationships: ['fromId:联系人或机构:@party!', 'toId:关联方:@party!', 'kind:关系依据:text!', note],
-  needs: [...signal, 'due:需求截止日期:date', 'strictRegion:必须覆盖目标地区:bool'],
+  needs: [...signal('needs'), 'due:需求截止日期:date', 'strictRegion:必须覆盖目标地区:bool'],
   resources: [
-    ...signal,
+    ...signal('resources'),
     'availableFrom:可用起始日期:date',
     'fee:服务报价:money',
     'restricted:需合规复核:bool',
@@ -179,6 +189,65 @@ export function field(spec, record, data) {
     `<input ${attr} value="${h(v)}" type="${num ? 'number' : t === 'date' ? 'date' : 'text'}" ${t === 'list' ? 'placeholder="用顿号分隔"' : ''} ${num ? 'min="0" step="' + (t === 'int' ? 1 : t === 'yi' ? '0.00000001' : '0.01') + '"' : ''} ${t === 'percent' ? 'max="100"' : ''}>`,
   );
 }
+export function bindBusinessFields(form, table, data) {
+  if (!['needs', 'resources', 'affiliations'].includes(table)) return;
+  const input = (key) => form.elements.namedItem(key);
+  const company = input('companyId'), unit = input('businessUnit'), owner = input('ownerId');
+  const list = document.createElement('datalist');
+  list.id = 'business-unit-suggestions';
+  unit.setAttribute('list', list.id);
+  unit.after(list);
+  const units = [...unitDirectory(data).values()];
+  let previousCompany;
+  function suggestUnits() {
+    const context = owner && signalContext(data, { ownerId: owner.value, companyId: company.value });
+    const id = owner ? context.company?.id : company.value;
+    if (previousCompany && previousCompany !== id) unit.value = '';
+    previousCompany = id;
+    const names = units.filter((item) => item.companyId === id);
+    list.replaceChildren(...names.map((item) => new Option(item.name, item.name)));
+    unit.placeholder = context?.fromJob ? '留空沿用任职板块 · ' + context.unit
+      : names.length ? '选择已有板块或输入新名称' : '输入业务板块名称';
+  }
+  company.addEventListener('change', suggestUnits);
+  if (!owner) return suggestUnits();
+
+  function updateCompany(selected) {
+    const jobs = new Set(data.affiliations.filter((row) =>
+      row.contactId === owner.value && row.current === true && !row.archived).map((row) => row.companyId));
+    const choices = data.companies.filter((row) => jobs.has(row.id) && !row.archived);
+    const automatic = choices.length === 1 ? '自动关联 · ' + display(choices[0]) : '请选择所属单位';
+    company.replaceChildren(new Option(automatic, ''), ...choices.map((c) => new Option(display(c), c.id)));
+    // Keep an existing historical assignment intact until the user reassigns it.
+    if (selected && !choices.some((c) => c.id === selected)) {
+      const old = data.companies.find((c) => c.id === selected);
+      company.add(new Option('原归属 · ' + (old ? display(old) : '已归档'), selected));
+    }
+    company.value = selected;
+    company.closest('label').hidden = !choices.length && (!selected || selected === owner.value);
+    suggestUnits();
+  }
+  owner.addEventListener('change', () => updateCompany(''));
+  updateCompany(company.value);
+
+  const scene = input('scenario'), type = input('matchType');
+  const role = input('capitalRole'), stage = input('capitalStage');
+  stage.placeholder = '如天使轮、A 轮';
+  function updateCapital(event) {
+    if (event?.target === type && type.value === '资金匹配') scene.value = '融资投资';
+    if (event?.target === scene && scene.value && scene.value !== '融资投资' &&
+        type.value === '资金匹配') type.value = '';
+    const show = type.value === '资金匹配' || (!type.value && (scene.value === '融资投资' ||
+      (!scene.value && (stage.value || role.value))));
+    for (const field of [role, stage]) {
+      field.closest('label').hidden = !show;
+      if (!show && event) field.value = '';
+    }
+  }
+  scene.addEventListener('change', updateCapital);
+  type.addEventListener('change', updateCapital);
+  updateCapital();
+}
 export function extract(form, specs) {
   const out = {};
   for (const spec of specs) {
@@ -227,6 +296,7 @@ export const titleFor = (t) =>
     engagements: '收费委托',
     milestones: '交付节点',
     contacts: '联系人',
+    companies: '企业或组织',
     relationships: '关系',
     costs: '支出',
     interactions: '互动',

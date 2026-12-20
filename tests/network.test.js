@@ -1,6 +1,8 @@
 import { test, expect } from 'vitest';
 import { empty } from '../src/domain/workspace.js';
-import { network, edgeKey } from '../src/domain/network.js';
+import { signalContext, humanRoute, unitDirectory, unitId } from '../src/domain/business.js';
+import { suggestMatches } from '../src/domain/assistant.js';
+import { network, edgeKey, businessLayout } from '../src/domain/network.js';
 import { orbitLayout, orbitCapacity, orbitOrder, orbitSegment } from '../src/domain/orbit.js';
 
 test('graphs keep evidence and suggestions distinct, skipping inferred, historical and missing links', () => {
@@ -68,4 +70,70 @@ test('a link bends around an unrelated record without creating a new edge', () =
   const a = { x: 50, y: 125 }, b = { x: 350, y: 125 };
   expect(orbitSegment(a, b, [a, b], 400, 250)).toBe('L');
   expect(orbitSegment(a, b, [a, b, { x: 200, y: 125 }], 400, 250)).toMatch(/^Q/);
+});
+
+function directory() {
+  const data = empty();
+  data.contacts = ['a', 'b', 'c'].map((id) => ({ id }));
+  data.companies = ['left', 'right'].map((id) => ({ id, businessUnits: ['业务拓展', '其他部门'] }));
+  data.affiliations = [
+    { current: true, contactId: 'a', companyId: 'left', businessUnit: '业务拓展' },
+    { current: true, contactId: 'c', companyId: 'right', businessUnit: '业务拓展' },
+  ];
+  data.relationships = [
+    { fromId: 'a', toId: 'b', kind: '老同事' },
+    { fromId: 'b', toId: 'c', kind: '商会伙伴' },
+  ];
+  data.needs = [{ id: 'n', ownerId: 'left', name: '寻找海外经销商', businessUnit: '业务拓展' }];
+  data.resources = [{ id: 'r', ownerId: 'c', name: '海外销售渠道' }];
+  return data;
+}
+
+test('a focused scenario links two distinct organisation units through real people', () => {
+  const data = directory();
+  const snapshot = structuredClone(data);
+  const matches = suggestMatches(data);
+  expect(matches).toHaveLength(1);
+  const left = unitId('left', '业务拓展'), right = unitId('right', '业务拓展');
+  const { nodes, edges, levels } = network(data, matches, matches[0]);
+  expect(levels).toEqual([['a', 'b', 'c'], ['left', 'right'], [left, right]]);
+  expect(nodes.size).toBe(7);
+  expect(edges.filter((e) => e.suggestions.length).map((e) => e.id)).toEqual([edgeKey(left, right)]);
+  expect(nodes.get(right).row.resources[0].id).toBe('r');
+  expect(nodes.get(left).row.needs[0].id).toBe('n');
+  expect(matches[0].reasons.join('')).toContain('人际路径');
+  expect(businessLayout(levels, 338, 326).size).toEqual(nodes.size);
+  expect(data).toEqual(snapshot);
+});
+
+test('suggestions, paused people, former staff and unverified connections never create introduction paths', () => {
+  for (const change of [
+    (d) => { d.contacts[1].noContact = true; },
+    (d) => { d.contacts[1].cadence = '暂停'; },
+    (d) => { d.affiliations[0].current = false; },
+    (d) => { d.affiliations[0].businessUnit = '其他部门'; },
+    (d) => { d.relationships[0].status = '待核实'; },
+    (d) => { d.relationships[0].kind = '候选匹配'; },
+    (d) => { d.relationships[0].expires = '2000-01-01'; },
+    (d) => { d.relationships[0].fromConsent = false; },
+    (d) => { d.relationships = []; },
+  ]) {
+    const data = directory();
+    change(data);
+    expect(humanRoute(data, data.needs[0], data.resources[0])).toEqual([]);
+  }
+});
+
+test('ambiguous employers remain unassigned until an active link is explicitly chosen', () => {
+  const data = directory();
+  data.affiliations.push({ contactId: 'c', companyId: 'left', current: true });
+  const row = data.resources[0];
+  row.businessUnit = '海外业务';
+  expect(signalContext(data, row)).toMatchObject({ company: null, ambiguous: true });
+  expect(unitDirectory(data).size).toBe(4);
+  row.companyId = 'right';
+  expect(unitDirectory(data).get(unitId('right', row.businessUnit)).resources).toEqual([row]);
+  data.affiliations[1].current = false;
+  expect(signalContext(data, row).invalid).toBe(true);
+  expect(suggestMatches(data)).toHaveLength(0);
 });

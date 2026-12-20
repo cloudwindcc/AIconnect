@@ -115,10 +115,12 @@ describe('cross-space matches', () => {
     expect(matches).toHaveLength(2);
     expect(matches).toContainEqual({
       cardId: 'p1', localId: 'n1', localTable: 'needs', remoteName: 'CIPS', restricted: false,
+      scenario: '待确认', matchType: '资源匹配',
       reasons: expect.arrayContaining([expect.stringContaining('采购认证')]), score: expect.any(Number),
     });
     expect(matches).toContainEqual({
       cardId: 'p1', localId: 'r1', localTable: 'resources', remoteName: '希望海外营销', restricted: false,
+      scenario: '销售增长', matchType: '供需匹配',
       reasons: expect.arrayContaining([expect.stringContaining('海外营销')]), score: expect.any(Number),
     });
     expect({ local, remote }).toEqual(before);

@@ -39,13 +39,13 @@ const answer = {
     },
   ],
 };
-function harness(out = answer) {
+function harness(out = answer, records = fixture) {
   const run = vi.fn(async () => ({ choices: [{ message: { content: JSON.stringify(out) } }] }));
   const prepare = vi.fn(() => ({
     all: async () => ({
       results: [
         { collection: 'revision', payload: 3 },
-        ...Object.entries(fixture).flatMap(([collection, arr]) =>
+        ...Object.entries(records).flatMap(([collection, arr]) =>
           arr.map((x) => ({ collection, payload: JSON.stringify(x) })),
         ),
       ],
@@ -157,5 +157,118 @@ describe('owner-only, opt-in generated analysis', () => {
     const response = await onRequestPost({ env: h.env, request, data: { [verified]: 'owner' } });
     expect((await response.json()).card.contactName).toBe('示例');
     expect(h.run.mock.calls[0][1].messages[1].content[1].image_url.url).toBe(image);
+  });
+});
+
+const trade = {
+  contacts: [
+    { id: 'producer-person', name: '甲经理', phone: '2345 6789' },
+    { id: 'channel-person', name: '乙经理', email: 'nobody@example.test' },
+    { id: 'former', name: '前任经理' },
+    { id: 'other', name: '其他部门经理' },
+    { id: 'paused', name: '已暂停经理', noContact: true },
+  ],
+  companies: [
+    { id: 'producer-co', name: '甲工厂', businessUnits: ['出口业务', '制造'] },
+    { id: 'channel-co', name: '乙商会', businessUnits: ['海外服务', '培训'] },
+  ],
+  affiliations: [
+    { contactId: 'producer-person', companyId: 'producer-co', current: true, businessUnit: '出口业务' },
+    { contactId: 'former', companyId: 'channel-co', current: false, businessUnit: '海外服务' },
+    { contactId: 'other', companyId: 'channel-co', current: true, businessUnit: '培训' },
+    { contactId: 'paused', companyId: 'channel-co', current: true, businessUnit: '海外服务' },
+    { contactId: 'channel-person', companyId: 'channel-co', current: true, businessUnit: '海外服务' },
+  ],
+  relationships: [
+    { fromId: 'channel-person', toId: 'producer-person', kind: '相识于活动', notes: '秘密备注' },
+  ],
+  needs: [
+    { id: 'sell', ownerId: 'producer-person', name: '找经销商', amount: 631427, currency: 'USD' },
+    { id: 'buy', ownerId: 'producer-co', name: '采购设备', businessUnit: '制造', scenario: '成本节约' },
+    { id: 'raise', ownerId: 'producer-co', name: '新产线', capitalRole: '寻求资金', capitalStage: 'A轮' },
+  ],
+  resources: [
+    { id: 'channel', ownerId: 'channel-co', name: '经销商引荐', businessUnit: '海外服务' },
+    { id: 'vendor', ownerId: 'channel-co', name: '设备供应', businessUnit: '工装' },
+    { id: 'capital', ownerId: 'channel-co', name: '产业合作方', capitalRole: '提供资金', capitalStage: 'A轮' },
+  ],
+};
+
+describe('business scenarios in selected AI evidence', () => {
+  test('the two selected signals carry current company, unit and direct relationship evidence only', () => {
+    const id = suggestMatches(trade).find((m) => m.needId === 'sell').id;
+    const { context, sources } = evidenceFor(trade, { mode: 'match', id });
+    expect(sources.map((s) => s.id)).toEqual(['sell', 'channel']);
+    expect(context.记录[0]).toMatchObject({ 归属: '甲经理', 关联机构: '甲工厂', 业务板块: '出口业务' });
+    expect(context.记录[1]).toMatchObject({ 关联机构: '乙商会', 业务板块: '海外服务', 机构联系人: ['乙经理'] });
+    expect(context.候选匹配[0]).toMatchObject({
+      场景: '销售增长', 匹配类型: '资源匹配', 状态: '候选，未确认合作',
+      已记录的直接人际关系: [['乙经理', '甲经理']], 验证目标: expect.any(String),
+    });
+    expect(JSON.stringify(context)).not.toMatch(
+      /@example|producer-|channel-|前任经理|其他部门经理|已暂停经理|秘密备注|631427|USD|2345|设备供应|产业合作方/,
+    );
+  });
+
+  test('no inferred ties or links through intermediaries become personal introductions', () => {
+    const records = { ...trade, relationships: [
+      { fromId: 'channel-person', toId: 'producer-person', kind: '候选' },
+      { fromId: 'channel-person', toId: 'other', kind: '朋友' },
+      { fromId: 'other', toId: 'producer-person', kind: '同学' },
+    ] };
+    const { context } = evidenceFor(records, { mode: 'query', question: '哪些板块有销售增长机会？' });
+    expect(context.候选匹配).toHaveLength(1);
+    expect(context.候选匹配[0].已记录的直接人际关系).toEqual([]);
+    expect(JSON.stringify(context)).not.toContain('其他部门经理');
+  });
+
+  test('scene questions use the same suggested pairs and exclude unrelated matches', () => {
+    const data = evidenceFor(trade, { mode: 'query', question: '哪些成本节约机会值得比价？' });
+    expect(data.sources.map((s) => s.id)).toEqual(['buy', 'vendor']);
+    expect(data.context.候选匹配[0]).toMatchObject({ 场景: '成本节约', 匹配类型: '供需匹配' });
+    expect(evidenceFor(fixture, { mode: 'query', question: '融资投资机会' }).sources).toEqual([]);
+  });
+
+  test('an explicit unit narrows a scenario and unmatched needs do not fabricate a pairing', () => {
+    const requests = [
+      ...trade.needs,
+      { id: 'more', ownerId: 'producer-co', name: '寻找经销商', businessUnit: '零售渠道', scenario: '销售增长' },
+    ];
+    const query = { mode: 'query', question: '零售渠道板块的销售增长机会' };
+    const selected = evidenceFor({ ...trade, needs: requests }, query);
+    expect(selected.sources.map((s) => s.id)).toEqual(['more', 'channel']);
+    const unpaired = evidenceFor({ ...trade, needs: requests, resources: [] }, query);
+    expect(unpaired.sources.map((s) => s.id)).toEqual(['more']);
+    expect(unpaired.context.候选匹配).toEqual([]);
+  });
+
+  test('a second current appointment leaves the employer and unit of an unassigned need unconfirmed', () => {
+    const records = {
+      ...trade,
+      companies: [...trade.companies, { id: 'other-role', name: '丙公司' }],
+      affiliations: [...trade.affiliations, {
+        contactId: 'producer-person', companyId: 'other-role', businessUnit: '独立业务', current: true,
+      }],
+    };
+    const { context } = evidenceFor(records, { mode: 'query', question: '找经销商' });
+    expect(context.记录.find((r) => r.事项 === '找经销商')).toMatchObject({ 关联机构: '待确认', 业务板块: '待确认' });
+  });
+
+  test('an explicit capital role limits actions to review even with neutral titles and model output', async () => {
+    const h = harness(answer, trade);
+    const result = await h.post({ mode: 'query', question: '资金匹配', revision: 3 });
+    expect(result.status).toBe(200);
+    const input = JSON.parse(h.run.mock.calls[0][1].messages[1].content);
+    expect(input.候选匹配[0]).toMatchObject({ 场景: '融资投资', 匹配类型: '资金匹配', 状态: '候选，仅限合规复核' });
+    expect(input.记录[0]).toMatchObject({ capitalRole: '寻求资金', capitalStage: 'A轮' });
+    expect((await result.json()).ideas[0]).toMatchObject({ restricted: true, action: expect.stringContaining('复核') });
+  });
+
+  test('free-text units are redacted, and missing labels never reveal internal IDs', () => {
+    const records = {
+      companies: [{ id: 'private-key', businessUnits: ['企业服务 6888 1122', '微信号：testprivate'] }],
+    };
+    const { context } = evidenceFor(records, { mode: 'profile', table: 'companies', id: 'private-key' });
+    expect(JSON.stringify(context)).not.toMatch(/private-key|6888|testprivate/);
   });
 });

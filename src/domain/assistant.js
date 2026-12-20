@@ -1,5 +1,7 @@
 import { today as day } from './workspace.js';
 import { requiresReview } from './review.js';
+import { recordedRelation, signalContext, routeFinder } from './business.js';
+import { classifyPair } from './scenarios.js';
 
 // All suggestions are computed in memory. No third party receives notes or identifiers.
 const rows = (data, table) => (data[table] || []).filter((row) => !row.archived);
@@ -40,12 +42,13 @@ const intersection = (a, b) => [...a].filter((key) => b.has(key));
 const concepts = [
   [
     '海外营销',
-    /海外营销|海外推广|出海营销|国际营销|全球营销|跨境营销|ai营销|数字营销|市场推广|广告投放|digital marketing|overseas marketing/,
+    /海外营销|海外推广|出海营销|国际营销|全球营销|跨境营销|ai营销|数字营销|品牌营销|品牌推广|市场推广|广告投放|digital marketing|overseas marketing/,
   ],
   [
     '渠道拓展',
-    /渠道拓展|渠道出海|渠道开发|销售渠道|海外渠道|经销商|分销商|经销渠道|市场拓展|拓展.{0,4}市场|客户拓展|distributors?/,
+    /渠道拓展|渠道出海|渠道开发|销售渠道|海外渠道|渠道代理|渠道伙伴|销售伙伴|渠道资源|渠道商|代理商|经销商|分销商|经销渠道|市场拓展|拓展.{0,4}市场|客户拓展|distributors?/,
   ],
+  ['客户引荐', /客户引荐|客户资源|客户转介|客户线索|商会引荐|会员引荐|会员资源|获客渠道|对接.{0,6}客户/],
   ['企业落地', /香港落地|香港落户|落地香港|入驻|入园|园区落地|企业落地/],
   ['补贴申请', /政府补贴|补贴申请|政府资助|补助申请/],
   ['企业服务', /企业服务|公司注册|corporate services/],
@@ -53,6 +56,9 @@ const concepts = [
   ['存储器', /内存|存储器|\b(dram|ddr\d?|ram)\b/],
   ['硬件采购', /硬件采购|设备采购|采购.{0,5}(硬件|设备|零部件)|零部件采购|硬件供应|设备供应/],
   ['供应链', /供应链|supply chain/],
+  ['物流', /物流|货运|国际运输|跨境配送|运输服务|logistics/],
+  ['仓储', /海外仓|仓储|仓配|warehousing/],
+  ['代工', /代工|委托生产|\b(?:oem|odm)\b/],
   [
     '采购认证',
     /(?:采购|供应链).{0,8}(?:认证|资格证|考证)|\b(?:m|f)?cips\b|(?:procurement|supply chain).{0,18}(?:certification|qualification)/,
@@ -63,9 +69,12 @@ const concepts = [
   ['自动化', /工业自动化|智能制造|工业设备|industrial automation/],
   ['新能源', /新能源|储能|光伏|energy storage/],
   ['生物医药', /生物医药|生物制药|生命科学|生物科技|biotech/],
+  ['人工智能', /人工智能|\bai\b/],
+  ['消费零售', /新消费|消费零售|消费品牌/],
+  ['融资顾问', /融资顾问|财务顾问/],
   [
     '产业投资',
-    /融资|pre[ -]?ipo|一级投资|产业投资|产业基金|风险投资|创投|股权投资|初创投资|创业投资|投资标的|可投项目|项目推荐|venture capital|fundraising/,
+    /融资|募资|pre[ -]?ipo|一级投资|产业投资|产业基金|风险投资|创投|风投|出资方|资金方|投资方|投资人|寻求资金|资金支持|资金需求|提供资金|股权投资|初创投资|创业投资|投资标的|投资项目|可投项目|项目推荐|venture capital|fundraising/,
   ],
   ['支付', /跨境支付|国际支付|跨境收付|支付渠道|支付服务|cross.border payments?/],
   ['外汇', /外汇|换汇|结汇|兑汇|货币兑换|\bfx\b|foreign exchange/],
@@ -75,7 +84,7 @@ const concepts = [
   ['对冲', /对冲|套期保值|hedging/],
 ];
 const broad =
-  /^(企业|技术|项目|资源|渠道|营销|市场|合作|行业|拓展|金融|服务|科技|海外|投资|平台|国际|全球|中国|内地|顾问|ai|其他|未知|待核实|上市公司|联系人|公司|跨境)$/;
+  /^(企业|技术|项目|资源|渠道|营销|市场|合作|行业|拓展|金融|服务|科技|海外|投资|平台|国际|全球|中国|内地|顾问|ai|其他|未知|待核实|上市公司|联系人|公司|跨境|销售增长|成本节约|降本|供需匹配|资源匹配|资金匹配)$/;
 const geography =
   /^(中国大陆|香港|澳门|台湾|欧洲|亚洲|非洲|亚太|东南亚|中东|美洲|大湾区|深圳|北京|上海|广州|东莞|苏州|新加坡|迪拜|.*[省市国])$/;
 
@@ -103,20 +112,6 @@ const involves = (edge, id) => edge.fromId === id || edge.toId === id;
 const other = (edge, id) => (edge.fromId === id ? edge.toId : edge.fromId);
 const pair = (a, b) => JSON.stringify([a, b]);
 
-// An investor looking to deploy capital needs deal flow, not another fund.
-function fundingCompatible(request, provider) {
-  const seekingAsset = /投资标的|投资项目|寻找.{0,6}项目|可投项目|项目来源|项目推荐|项目库|项目储备|寻求标的/;
-  const offeringAsset =
-    /投资标的|可投项目|项目推荐|项目来源|项目库|融资项目|融资需求|拟融资|寻求融资|寻找投资人|招募投资人/;
-  if (seekingAsset.test(request.text)) return offeringAsset.test(provider.text);
-  if (request.keys.has('产业投资'))
-    return provider.keys.has('产业投资') && !offeringAsset.test(provider.text);
-  return (
-    !provider.keys.has('产业投资') ||
-    ['企业落地', '补贴申请'].some((k) => request.keys.has(k) && provider.keys.has(k))
-  );
-}
-
 export function suggestMatches(data) {
   const today = day(0);
   const people = peopleIndex(data);
@@ -124,6 +119,23 @@ export function suggestMatches(data) {
     [...(data.contacts || []), ...(data.companies || [])].filter((p) => p.archived).map((p) => p.id),
   );
   const completeDirectory = Array.isArray(data.companies) && Array.isArray(data.contacts);
+  const sectors = (id) =>
+    new Set([...list(people.get(id)?.industries), ...list(people.get(id)?.industry)].map(clean));
+  const contexts = new Map();
+  function context(row) {
+    if (!contexts.has(row)) {
+      const { company, unit, invalid } = signalContext(data, row);
+      const parties = company && company.id !== row.ownerId ? [row.ownerId, company.id] : [row.ownerId];
+      contexts.set(row, {
+        invalid: invalid || (company && !active(company, today)),
+        parties,
+        organization: company?.id || row.ownerId,
+        unit: clean(unit),
+        sectors: new Set(parties.flatMap((id) => [...sectors(id)])),
+      });
+    }
+    return contexts.get(row);
+  }
   const available = (key) =>
     rows(data, key)
       .filter(
@@ -134,25 +146,37 @@ export function suggestMatches(data) {
           (!completeDirectory || people.has(r.ownerId)) &&
           !refused(people.get(r.ownerId) || {}) &&
           active(r, today) &&
-          (!r.due || r.due >= today),
+          (!r.due || r.due >= today) &&
+          !context(r).invalid,
       )
-      .map(topics);
+      .map((row) => ({ ...topics(row), ...context(row) }));
   const introduced = rows(data, 'introductions');
-  // One reviewed pair suppresses duplicate resource cards from the same provider.
-  const resourceOwners = new Map((data.resources || []).map((x) => [x.id, x.ownerId]));
+  // Two units of the same organisation can independently answer a need.
+  const resources = new Map((data.resources || []).map((x) => [x.id, x]));
+  const keyFor = (row) => {
+    const resource = resources.get(row.resourceId);
+    if (!resource) return null;
+    const { organization, unit } = context(resource);
+    return JSON.stringify([row.needId, organization, unit]);
+  };
   const skipped = new Set(
     [
-      ...rows(data, 'matches').filter((m) => refused(m) || /忽略|立项/.test(m.status)),
+      ...rows(data, 'matches').filter((m) => /忽略|立项/.test(m.status)),
       ...rows(data, 'deals'),
-      ...introduced.filter(refused),
-    ].map((row) => pair(row.needId, resourceOwners.get(row.resourceId))),
+    ].map(keyFor),
   );
+  // Explicit refusals, unlike a dismissed suggestion, apply across business units.
+  const declined = new Set();
+  for (const row of [...rows(data, 'matches'), ...introduced].filter(refused)) {
+    const resource = resources.get(row.resourceId);
+    if (resource) for (const id of context(resource).parties) declined.add(pair(row.needId, id));
+  }
   const edges = rows(data, 'relationships');
+  const conflicts = [...edges, ...introduced].filter(refused);
   const affiliations = rows(data, 'affiliations').filter((x) => x.current === true);
   const providers = available('resources');
+  const findRoute = routeFinder(data);
   const results = [];
-  const sectors = (id) =>
-    new Set([...list(people.get(id)?.industries), ...list(people.get(id)?.industry)].map(clean));
   for (const request of available('needs')) {
     const need = request.row;
     for (const provider of providers) {
@@ -160,22 +184,23 @@ export function suggestMatches(data) {
       const a = need.ownerId;
       const b = resource.ownerId;
       if (
-        a === b ||
-        people.get(a)?.possibleDuplicateId === b ||
-        people.get(b)?.possibleDuplicateId === a ||
-        skipped.has(pair(need.id, b))
+        request.parties.some((x) => provider.parties.some((y) =>
+          x === y || people.get(x)?.possibleDuplicateId === y || people.get(y)?.possibleDuplicateId === x)) ||
+        provider.parties.some((id) => declined.has(pair(need.id, id)))
       )
         continue;
       const shared = intersection(request.keys, provider.keys);
       const market = request.keys.has('渠道拓展') || request.keys.has('海外营销');
       const places = intersection(request.regions, provider.regions);
       const landing = market && places.length && provider.keys.has('企业落地');
-      if ((!shared.length && !landing) || !fundingCompatible(request, provider)) continue;
+      const match = classifyPair(request, provider, shared, landing);
+      if (!match) continue;
+      const capital = match.matchType === '资金匹配';
       // A product or target country in common is not evidence of a distribution service.
-      if (market && !landing) {
+      if (!capital && market && !landing) {
         if (!shared.some((k) => ['渠道拓展', '海外营销', '产品推广'].includes(k))) continue;
         if (/未说明对外|仅供自用|不提供分销/.test(resource.notes || '')) continue;
-        if (!/渠道|营销|推广|分销|经销|广告|零售|distribut|marketing/.test(provider.text)) continue;
+        if (!/渠道|营销|推广|分销|经销|代理商|广告|零售|distribut|marketing/.test(provider.text)) continue;
         if (/超市|零售/.test(provider.text) && (!places.length || /企业客户|b2b/.test(request.text)))
           continue;
         if (request.regions.size && provider.regions.size && !places.length && !provider.keys.has('海外营销'))
@@ -192,26 +217,32 @@ export function suggestMatches(data) {
       )
         continue;
       const direct = edges.filter((e) => involves(e, a) && other(e, a) === b);
-      if (direct.some(refused) || introduced.some((i) => refused(i) && involves(i, a) && other(i, a) === b))
+      if (conflicts.some((edge) => request.parties.some((x) =>
+        involves(edge, x) && provider.parties.includes(other(edge, x)))))
         continue;
       if (resource.availableFrom && need.due && resource.availableFrom > need.due) continue;
       const budgetKnown =
-        need.amount > 0 && resource.fee > 0 && need.currency && need.currency === resource.currency;
+        !capital && need.amount > 0 && resource.fee > 0 && need.currency && need.currency === resource.currency;
       if (budgetKnown && need.amount < resource.fee) continue;
       if (need.strictRegion && request.regions.size && provider.regions.size && !places.length) continue;
-      if (need.stage && resource.stages?.length && !resource.stages.includes(need.stage)) continue;
+      if (!capital && need.stage && resource.stages?.length && !resource.stages.includes(need.stage)) continue;
       const reasons = [
-        landing
+        match.reason || (landing
           ? '目标地区有落地支持，需另行确认是否计划入驻'
-          : '供需方向相符 · ' + shared.slice(0, 4).join('、'),
+          : '供需方向相符 · ' + shared.slice(0, 4).join('、')),
       ];
+      if (capital && shared.length) reasons.push('共同方向 · ' + shared.slice(0, 4).join('、'));
       let score = Math.min(35, 20 + shared.length * 5);
-      const connection = direct.find(
-        (e) => e.kind && active(e, today) && !/推测|待核实|推断/.test([e.kind, e.status].join(' ')),
-      );
+      const connection = direct.find((e) => recordedRelation(e) && active(e, today));
       if (connection) {
         score += connection.status === '已确认' ? 20 : 10;
         reasons.push('有记录的关系 · ' + connection.kind);
+      } else {
+        const path = findRoute(need, resource);
+        if (path.length) {
+          score += 12 - 2 * (path.length - 1);
+          reasons.push('存在已记录的人际路径 · ' + (path.length - 1) + ' 步，尚需征得引荐同意');
+        }
       }
       if (resource.status === '已确认' || resource.verified === true) {
         score += 15;
@@ -237,7 +268,7 @@ export function suggestMatches(data) {
         reasons.push('可用时间与截止日期相符');
       }
       // An investor in the provider's biography does not make a marketing request a financial service.
-      const restricted = requiresReview(need, resource);
+      const restricted = capital || requiresReview(need, resource);
       const service = restricted
         ? '仅整理业务范围和待核实问题，交由相应专业人士复核'
         : landing
@@ -248,6 +279,8 @@ export function suggestMatches(data) {
               ? '采购需求梳理与供应商初筛'
               : '需求访谈与合作可行性评估';
       const checks = [];
+      if (capital) checks.push('核实资金方和项目方意向、轮次、币种及金额范围');
+      if (!request.unit || !provider.unit) checks.push('确认事项所属的业务板块');
       if (landing) checks.push('先确认是否有实体落地需求');
       if (restricted) checks.push('先核实适用监管要求及相关资质');
       if (need.status !== '已确认') checks.push('确认具体需求、预算与期限');
@@ -258,6 +291,9 @@ export function suggestMatches(data) {
         id: 'match_' + need.id.length + '_' + need.id + '_' + resource.id,
         needId: need.id,
         resourceId: resource.id,
+        scenario: match.scenario,
+        matchType: match.matchType,
+        outcome: match.outcome,
         score,
         reasons,
         restricted,
@@ -268,7 +304,7 @@ export function suggestMatches(data) {
   }
   results.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
   return results.filter((m) => {
-    const key = pair(m.needId, resourceOwners.get(m.resourceId));
+    const key = keyFor(m);
     if (skipped.has(key)) return false;
     skipped.add(key);
     return true;
@@ -290,6 +326,12 @@ const fields = [
   'city',
   'tags',
   'mainBusiness',
+  'businessUnits',
+  'businessUnit',
+  'scenario',
+  'matchType',
+  'capitalRole',
+  'capitalStage',
   'painPoints',
   'notes',
   'kind',

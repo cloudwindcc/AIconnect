@@ -1,0 +1,120 @@
+.home-graph .unit { --color: #f5c9a7; }
+.hg-legend .hg-unit, .hg-node.business-unit .hg-company { background: #efb689; fill: #ffe0bf; }
+.scene-tabs, .match-types, .scene-summary, .scene-options, .trace-route, .trace-side > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.scene-tabs, .match-types { margin-bottom: 14px; }
+.scene-tabs button, .match-types button {
+  background: white;
+  color: #456357;
+  font-size: 13px;
+  font-weight: 550;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+}
+.scene-tabs b { font-size: 12px; font-weight: 500; opacity: 0.85; }
+.scene-tabs button[aria-pressed=true], .match-types button[aria-pressed=true] {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+.scene-tabs button:hover, .match-types button:hover { border-color: #7f9e92; }
+.home-graph .scene-tabs { margin: 12px 23px 0; gap: 6px; }
+.home-graph .scene-tabs button {
+  font-size: 12px;
+  padding: 6px 12px;
+  height: auto;
+  border-color: #d1ffe138;
+  background: #a1d7bc0a;
+  color: #d1ebde;
+}
+.home-graph .scene-tabs button:hover { background: #ffffff20; }
+.home-graph .scene-tabs button[aria-pressed=true] {
+  background: #e4f6e8;
+  color: #18422f;
+}
+.home-graph .scene-tabs + .orbit-stage { height: clamp(414px, 41vh, 440px); }
+.scene-summary {
+  justify-content: space-between;
+  margin-bottom: 16px;
+  background: #e7f1e8;
+  border-radius: 14px;
+  padding: 14px 18px;
+  overflow-wrap: anywhere;
+}
+.scene-summary > div:first-child { flex: 1 1 230px; }
+.scene-summary small { display: block; margin-top: 3px; color: #546c62; }
+.scene-options button { background: #ffffffb5; padding: 7px 10px; font-size: 13px; }
+.home-graph .scene-summary {
+  background: #01271e66;
+  margin-bottom: 0;
+  border-radius: 0;
+  border-top: 1px solid #d1ffe12e;
+  padding: 14px 23px;
+}
+.home-graph .scene-summary small { color: #c0d9cc; }
+.home-graph .scene-options button { background: #ffffff14; }
+.home-graph .scene-options button:hover { background: #ffffff26; }
+.scene-empty { padding: 68px 20px; text-align: center; }
+.scene-empty button { margin: 6px; }
+.home-graph .scene-empty p { color: #c0d9cc; }
+.match-parties {
+  font-size: 13px;
+  color: #37674e;
+  margin: 9px 0;
+  overflow-wrap: anywhere;
+}
+.match-trace { padding-top: 15px; }
+.match-trace h3 { margin-top: 18px; }
+.trace-route { margin: 7px 0 16px; gap: 4px; font-size: 13px; }
+.trace-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.trace-side { border-radius: 14px; padding: 14px; background: #f2f7f1; overflow-wrap: anywhere; }
+.trace-side > small:first-child { display: block; margin-bottom: 7px; }
+.trace-side > svg { transform: rotate(90deg); color: #738d7c; margin: 3px 5px; }
+.trace-side > div:last-child { margin-top: 12px; border-top: 1px solid #dbe7dc; padding-top: 10px; }
+.trace-link {
+  background: #e4f0e4;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  padding: 5px 8px;
+  color: #18422e;
+}
+.trace-link:hover { background: #d5e8d6; }
+.unit-links { margin: 16px 0; }
+.unit-detail { display: grid; gap: 14px; }
+.unit-links .link, .unit-detail .link { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+@container (max-width: 619px) {
+  .home-graph .scene-tabs { gap: 5px; margin: 12px 14px 0; }
+  .home-graph .scene-tabs button { padding: 7px 8px; font-size: 11px; gap: 3px; }
+  .home-graph .scene-tabs + .orbit-stage { height: 326px; }
+  .home-graph .scene-summary { padding: 12px 14px; }
+  .home-graph .orbit-legend { row-gap: 5px; }
+  .home-graph .scene-tabs button:has(b) { flex: auto; }
+}
+@media (max-width: 600px) {
+  .scene-tabs, .match-types { gap: 5px; }
+  .scene-tabs button, .match-types button { padding: 8px 9px; font-size: 12px; gap: 4px; }
+  .trace-sides { gap: 7px; }
+  .trace-side { padding: 10px 8px; }
+}
+
+.link-note {
+  fill: #527463;
+  stroke: #f8faf7;
+  font-size: 12px;
+  font-weight: 500;
+  stroke-width: 8px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  text-anchor: middle;
+  pointer-events: none;
+}
+.link-note.proposal { fill: #855218; }
+.home-graph .link-note { stroke: #194636; fill: #ccebd8; }
+.home-graph .link-note.proposal { fill: #ffdb8f; }

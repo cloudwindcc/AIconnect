@@ -1,20 +1,22 @@
 import { Pause, Play, createElement } from 'lucide';
-import { network, short, caption, kind, initials } from './domain/network.js';
+import { network, businessLayout, short, caption, kind, initials } from './domain/network.js';
 import { orbitOrder, orbitLayout, orbitCapacity, orbitSegment } from './domain/orbit.js';
 import { display } from './domain/workspace.js';
 import { escapeHtml as h } from './security/html.js';
 import { btn, icon } from './ui.js';
+import { annotations } from './business-view.js';
 import './home-graph.css';
 
 const explore = btn('go', '完整图谱', 'ArrowUpRight', 'lime reverse', 'graph');
 
 function nodeMarkup(node, r, width) {
   const company = node.table === 'companies';
-  const type = company ? 'company' : node.row.advisor ? 'advisor' : 'person';
-  const name = h(display(node.row));
-  const label = h(short(caption(node), width < 930 ? 5 : 6));
-  const glyph = company
-    ? `<g transform="translate(${-r * 0.55},${-r * 0.55})">${icon('Building2', r * 1.1)}</g>`
+  const unit = node.table === 'units';
+  const type = unit ? 'unit' : company ? 'company' : node.row.advisor ? 'advisor' : 'person';
+  const name = h((unit ? node.row.organization + ' · ' : '') + display(node.row));
+  const label = h(short(caption(node), r < 16 ? 3 : width < 930 ? 5 : 6));
+  const glyph = company || unit
+    ? `<g transform="translate(${-r * 0.55},${-r * 0.55})">${icon(unit ? 'Layers' : 'Building2', r * 1.1)}</g>`
     : `<text class="orbit-initial" dy=".35em" font-size="${r * 0.83}">${h(initials(node))}</text>`;
   return `<g class="orbit-node ${type}" data-node="${h(node.id)}" tabindex="0" role="button"
       aria-label="${name}，${kind(node)}，查看档案">
@@ -25,8 +27,8 @@ function nodeMarkup(node, r, width) {
   </g>`;
 }
 
-export function mountHomeGraph(root, data, matches, onSelect) {
-  const { nodes, edges } = network(data, matches);
+export function mountHomeGraph(root, data, matches, onSelect, scene) {
+  const { nodes, edges, levels } = network(data, matches, scene.focus);
   if (!nodes.size) {
     root.innerHTML = `<div class="orbit-empty">
       ${icon('Network', 32)}<h2>导入你的第一批会员和人脉</h2>
@@ -50,16 +52,23 @@ export function mountHomeGraph(root, data, matches, onSelect) {
         ${explore}
       </div>
     </div>
+    ${scene.tabs}
     <svg class="orbit-stage" role="group" aria-label="选择联系人或公司查看档案"></svg>
     <div class="orbit-foot">
       <div class="orbit-legend">
         <span class="person">联系人</span>${data.contacts.some((p) => p.advisor) ? '<span class="advisor">顾问</span>' : ''}
-        <span class="company">公司</span>
+        <span class="company">企业 / 组织</span>${[...nodes.values()].some((n) => n.table === 'units') ? '<span class="unit">业务板块</span>' : ''}
         ${edges.length > candidates ? '<span class="fact">已记录</span>' : ''}
         ${candidates ? '<span class="possible">候选匹配</span>' : ''}
       </div>
       <span class="orbit-page" aria-live="polite"></span>
-    </div>`;
+    </div>${scene.summary}`;
+  if (scene.empty) {
+    root.querySelector('.orbit-stage').outerHTML = scene.empty;
+    root.querySelector('.orbit-tools').remove();
+    root.querySelector('.orbit-foot').remove();
+    return;
+  }
   const stage = root.querySelector('.orbit-stage');
   const toggle = root.querySelector('[data-orbit=pause]');
   const next = root.querySelector('[data-orbit=next]');
@@ -81,18 +90,19 @@ export function mountHomeGraph(root, data, matches, onSelect) {
 
   function layout() {
     const width = stage.clientWidth, height = stage.clientHeight;
-    const limit = orbitCapacity(width);
+    const limit = scene.focus ? order.length : orbitCapacity(width);
     groupCount = Math.ceil(order.length / limit);
     groupIndex = Math.min(groupIndex, groupCount - 1);
     const group = order.slice(groupIndex * limit, (groupIndex + 1) * limit);
-    const positions = orbitLayout(group, width, height);
+    const slots = scene.focus && businessLayout(levels, width, height);
+    const positions = slots && group.every((n) => slots.has(n.id)) ? slots : orbitLayout(group, width, height);
     const links = edges.filter((e) => positions.has(e.a) && positions.has(e.b));
     next.hidden = groupCount <= 1;
     page.textContent = groupCount > 1 ? `第 ${groupIndex + 1} / ${groupCount} 组` : '';
     stage.classList.remove('highlighting');
     stage.innerHTML = links.map((e) =>
-      `<path class="orbit-line ${e.facts.length ? '' : 'possible'}"><title>${h(e.facts.join('、') || '候选匹配，待核实')}</title></path>`,
-    ).join('') + group.map((node) => nodeMarkup(node, positions.get(node.id).r, width)).join('');
+      `<path class="orbit-line ${e.facts.length ? '' : 'possible'}"><title>${h(e.facts.join('、') || e.suggestions.map((m) => m.scenario + ' · ' + m.matchType + '，待核实').join('、'))}</title></path>`,
+    ).join('') + (scene.focus ? annotations(links, positions) : '') + group.map((node) => nodeMarkup(node, positions.get(node.id).r, width)).join('');
     points = new Map();
     stage.querySelectorAll('.orbit-node').forEach((el, i) => {
       const id = el.dataset.node;

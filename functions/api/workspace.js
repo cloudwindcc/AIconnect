@@ -10,6 +10,7 @@ import {
 } from './_gate.js';
 import { workspaceStore } from './_tenant.js';
 import { requiresReview } from '../../src/domain/review.js';
+import { businessValidator } from '../../src/domain/business-fields.js';
 
 const parties = ['contacts', 'companies'];
 const collections = [
@@ -43,8 +44,8 @@ function unpack(rows) {
 const references = {
   affiliations: { contactId: ['contacts'], companyId: ['companies'] },
   relationships: { fromId: parties, toId: parties },
-  needs: { ownerId: parties },
-  resources: { ownerId: parties },
+  needs: { ownerId: parties, companyId: ['companies'] },
+  resources: { ownerId: parties, companyId: ['companies'] },
   tasks: { ownerId: parties, dealId: ['deals'] },
   interactions: { ownerId: parties, dealId: ['deals'] },
   deals: { ownerId: parties, needId: ['needs'], resourceId: ['resources'] },
@@ -130,6 +131,7 @@ function validateChanges(changes, data) {
     collections.map((table) => [table, new Map(data[table].map((r) => [r.id, r]))]),
   );
   const previousIntroductions = new Map(index.introductions);
+  const previousSignals = { needs: new Map(index.needs), resources: new Map(index.resources) };
   const keys = new Set();
   for (const change of changes) {
     const { table, record } = change || {};
@@ -160,6 +162,7 @@ function validateChanges(changes, data) {
     keys.add(key);
     index[table].set(id, record);
   }
+  const validateBusiness = businessValidator(index);
   for (const { table, record } of changes) {
     for (const [field, targets] of Object.entries(references[table] || {})) {
       const value = record[field];
@@ -171,6 +174,8 @@ function validateChanges(changes, data) {
     if (['relationships', 'introductions'].includes(table) && record.fromId === record.toId) {
       throw new InputError('双方不能是同一对象');
     }
+    const businessError = validateBusiness(table, record, previousSignals[table]?.get(record.id));
+    if (businessError) throw new InputError(businessError);
     if (table === 'introductions') validateIntroduction(record, previousIntroductions.get(record.id), index);
     const project = table === 'deals' ? record : index.deals.get(record.dealId);
     const progressing =

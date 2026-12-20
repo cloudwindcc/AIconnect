@@ -196,3 +196,9 @@
     font-size: 16px;
   }
 }
+
+@media (min-width: 920px) {
+  .circle-filters:has([aria-label="筛选业务场景"]) {
+    grid-template-columns: minmax(160px, 1fr) minmax(120px, 21%) 130px 150px;
+  }
+}

@@ -273,7 +273,9 @@ test('dashboard, graph, search, matching, project and receipt', async ({ site, p
   await page.locator('[data-act=convert]').click();
   await submit(page);
   await expect(page.locator('#panel')).not.toBeVisible();
-  expect((await site.api()).deals).toHaveLength(1);
+  const converted = (await site.api()).deals;
+  expect(converted).toHaveLength(1);
+  expect(converted[0]).toMatchObject({ scenario: '销售增长', matchType: '供需匹配' });
   await go(page, 'finance');
   await page.locator('.heading [data-table=engagements]').click();
   await page.selectOption('[name=dealId]', { index: 1 });
@@ -370,4 +372,111 @@ test('one-key login and opt-in generation with sources, task drafts, and lock', 
   await page.locator('#view [data-act=lock]').click();
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
   await expect(page.locator('body')).not.toContainText('营销试点');
+});
+
+test('多重任职按所属单位选择业务板块，资金资源提交后可读回和重新编辑', async ({ page, site }) => {
+  await site.api([
+    { table: 'contacts', record: { id: 'p', name: '示例联系人' } },
+    { table: 'companies', record: { id: 'c1', name: '示例企业', businessUnits: ['研发', '采购'] } },
+    { table: 'companies', record: { id: 'c2', name: '示例机构', businessUnits: ['早期投资', '产业并购'] } },
+    { table: 'affiliations', record: { id: 'a1', contactId: 'p', companyId: 'c1', current: true } },
+    { table: 'affiliations', record: { id: 'a2', contactId: 'p', companyId: 'c2', current: true } },
+  ]);
+  await login(page, site.key);
+  await go(page, 'resources');
+  await page.locator('.heading [data-act=new][data-table=resources]').click();
+  const field = (name) => page.locator('#edit [name="' + name + '"]');
+  const units = page.locator('#edit datalist option');
+  const values = {
+    name: '产业投资资金', ownerId: 'p', companyId: 'c2', businessUnit: '早期投资',
+    scenario: '融资投资', matchType: '资金匹配', capitalRole: '提供资金', capitalStage: 'A 轮',
+  };
+  await field('name').fill(values.name);
+  await field('ownerId').selectOption('p');
+  await expect(field('companyId')).toHaveValue('');
+  await expect(units).toHaveCount(0);
+  await field('companyId').selectOption('c1');
+  await expect(units).toHaveText(['研发', '采购']);
+  await field('companyId').selectOption('c2');
+  await expect(units).toHaveText(['早期投资', '产业并购']);
+  await field('businessUnit').fill(values.businessUnit);
+  await expect(field('capitalRole')).toBeHidden();
+  await field('scenario').selectOption(values.scenario);
+  await field('matchType').selectOption(values.matchType);
+  await field('capitalRole').selectOption(values.capitalRole);
+  await field('capitalStage').fill(values.capitalStage);
+  await fits(page);
+  await submit(page);
+  await expect(page.locator('#panel')).not.toBeVisible();
+  expect((await site.api()).resources).toMatchObject([values]);
+  await page.locator('#records [data-act=view][data-table=resources]').click();
+  await page.locator('#panel [data-act=edit]').click();
+  for (const [key, value] of Object.entries(values)) await expect(field(key)).toHaveValue(value);
+  await field('scenario').selectOption('成本节约');
+  await expect(field('capitalRole')).toBeHidden();
+  for (const key of ['matchType', 'capitalRole', 'capitalStage']) await expect(field(key)).toHaveValue('');
+});
+
+test('按三种业务场景从人际路径追溯到双方组织、板块和匹配依据', async ({ page, site }, info) => {
+  const changes = [];
+  const add = (table, id, fields) => changes.push({ table, record: { id, ...fields } });
+  for (const [id, name] of [['a', '周一帆'], ['b', '顾明'], ['c', '唐羽']]) add('contacts', id, { name });
+  add('relationships', 'ab', { fromId: 'a', toId: 'b', kind: '项目伙伴' });
+  add('relationships', 'bc', { fromId: 'b', toId: 'c', kind: '商会同事' });
+  add('companies', 'org1', { name: '星湖智造', businessUnits: ['国际销售', '生产采购', '战略发展'] });
+  add('companies', 'org2', { name: '云澜产业联盟', businessUnits: ['海外渠道', '设备供应', '产业投资'] });
+  add('affiliations', 'job1', { contactId: 'a', companyId: 'org1', current: true, title: '总经理' });
+  add('affiliations', 'job2', { contactId: 'c', companyId: 'org2', current: true, title: '秘书长' });
+  add('needs', 'n1', { ownerId: 'a', businessUnit: '国际销售', name: '寻找海外经销商', scenario: '销售增长' });
+  add('resources', 'r1', { ownerId: 'org2', businessUnit: '海外渠道', name: '东南亚经销商渠道拓展', scenario: '销售增长' });
+  add('needs', 'n2', { ownerId: 'org1', businessUnit: '生产采购', name: '采购工业机器人', scenario: '成本节约' });
+  add('resources', 'r2', { ownerId: 'org2', businessUnit: '设备供应', name: '机器人整机供应', scenario: '成本节约' });
+  add('needs', 'n3', { ownerId: 'org1', businessUnit: '战略发展', name: '机器人企业 A 轮融资', scenario: '融资投资', capitalRole: '寻求资金' });
+  add('resources', 'r3', { ownerId: 'org2', businessUnit: '产业投资', name: '机器人产业投资', scenario: '融资投资', capitalRole: '提供资金' });
+  await site.api(changes);
+  await login(page, site.key);
+  const scene = (name) => page.locator('[data-act=scene][data-id="' + name + '"]');
+  const panel = page.locator('#panel');
+  await expect(page.locator('.orbit-node.unit')).toHaveCount(6);
+  await scene('销售增长').click();
+  await expect(page.locator('.orbit-node')).toHaveCount(7);
+  await expect(page.locator('.orbit-node.unit')).toHaveCount(2);
+  await expect(page.locator('.orbit-line.possible')).toHaveCount(1);
+  await expect(page.locator('.scene-summary')).toContainText('周一帆 → 顾明 → 唐羽');
+  await fits(page);
+  await page.screenshot({ path: info.outputPath('business.png') });
+  await page.locator('.orbit-node.unit').filter({ hasText: '海外渠道' }).click();
+  await expect(panel).toContainText('云澜产业联盟');
+  await expect(panel).toContainText('东南亚经销商渠道拓展');
+  await panel.locator('[data-act=unit-add][data-table=needs]').click();
+  await expect(panel.locator('[name=ownerId]')).toHaveValue('org2');
+  await expect(panel.locator('[name=businessUnit]')).toHaveValue('海外渠道');
+  await page.keyboard.press('Escape');
+  await scene('成本节约').click();
+  await expect(page.locator('.scene-summary')).toContainText('供需匹配');
+  await page.locator('.scene-summary [data-act=match]').click();
+  await expect(panel).toContainText('总成本');
+  await expect(panel).toContainText('商会同事');
+  await expect(panel).toContainText('生产采购');
+  await expect(panel).toContainText('设备供应');
+  await page.screenshot({ path: info.outputPath('trace.png') });
+  await panel.locator('[data-act=map-match]').click();
+  await expect(page.locator('.hg-node')).toHaveCount(7);
+  await expect(page.locator('.hg-node.business-unit')).toHaveCount(2);
+  await page.locator('.hg-filter').selectOption('unit');
+  await expect(page.locator('.hg-node')).toHaveCount(2);
+  await scene('融资投资').click();
+  await expect(page.locator('.scene-summary')).toContainText('资金匹配');
+  await page.locator('.scene-summary [data-act=match]').click();
+  await expect(panel).toContainText('需合规复核');
+  await expect(panel.locator('[data-act=convert]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await go(page, 'matches');
+  await page.locator('[data-act=match-type][data-id=资源匹配]').click();
+  await expect(page.locator('.match')).toHaveCount(1);
+  await expect(page.locator('.match')).toContainText('国际销售');
+  await scene('融资投资').click();
+  await expect(page.locator('.match')).toHaveCount(1);
+  await expect(page.locator('.match')).toContainText('产业投资');
+  await fits(page);
 });

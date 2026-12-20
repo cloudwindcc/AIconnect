@@ -18,7 +18,9 @@ import {
   stages,
 } from './domain/workspace.js';
 import { search, suggestMatches, parseNote, brief } from './domain/assistant.js';
-import { fields, field, extract, info, titleFor } from './forms.js';
+import { signalContext, unitDirectory } from './domain/business.js';
+import { graphScene, matchTrace, scenarioTabs, typeTabs, sideLabel } from './business-view.js';
+import { fields, field, extract, info, titleFor, bindBusinessFields } from './forms.js';
 import { icon, btn, tag, blank, avatar, section, logo, landing } from './ui.js';
 import { mountGraph } from './graph.js';
 import { mountHomeGraph } from './home-graph.js';
@@ -31,7 +33,7 @@ const nav = {
   home: ['今日', 'LayoutDashboard'],
   tasks: ['待办与承诺', 'SquareCheckBig'],
   contacts: ['人脉', 'Users'],
-  companies: ['公司', 'Building2'],
+  companies: ['企业与组织', 'Building2'],
   graph: ['关系图谱', 'Network'],
   resources: ['资源', 'Layers'],
   needs: ['需求', 'Target'],
@@ -55,6 +57,10 @@ let key = '',
   snapshot = null,
   data = empty(),
   matches = [],
+  units = new Map(),
+  scenario = '',
+  selectedMatch = '',
+  matchType = '',
   page = 'home',
   tab = '',
   query = '',
@@ -195,6 +201,7 @@ function update(state) {
   if (!state?.data?.contacts || !Number.isInteger(state.revision)) throw Error('无法识别服务返回的数据。');
   snapshot = state;
   data = active(state.data);
+  units = unitDirectory(data);
   matches = suggestMatches(data).sort(
     (a, b) => Number(a.restricted) - Number(b.restricted) || b.score - a.score,
   );
@@ -245,6 +252,8 @@ function lock() {
   snapshot = null;
   data = empty();
   matches = [];
+  units = new Map();
+  scenario = selectedMatch = matchType = '';
   page = 'home';
   tab = '';
   query = '';
@@ -324,8 +333,12 @@ function inquiry(kind) {
     },
   );
 }
-function goto(target, v = '') {
+function goto(target, v = '', focus) {
   close();
+  const keepScene = target === 'graph' && page === 'home';
+  scenario = focus?.scenario || (keepScene ? scenario : '');
+  selectedMatch = focus?.id || (keepScene ? selectedMatch : '');
+  matchType = '';
   page = target;
   tab = v;
   query = '';
@@ -389,10 +402,13 @@ function headActions() {
 function renderView() {
   const view = $('#view');
   if (page === 'circles') return loadCircles();
-  if (page === 'graph') return (releaseGraph = mountGraph(view, data, matches, (t, id) => details(t, id)));
+  releaseGraph?.();
+  releaseGraph = null;
+  const scene = page === 'graph' || page === 'home' ? graphScene(data, matches, scenario, selectedMatch) : null;
+  if (page === 'graph') return (releaseGraph = mountGraph(view, data, matches, details, scene));
   if (page === 'home') {
     view.innerHTML = home();
-    releaseGraph = mountHomeGraph(view.querySelector('.home-graph'), data, matches, details);
+    releaseGraph = mountHomeGraph(view.querySelector('.home-graph'), data, matches, details, scene);
   } else if (page === 'settings') view.innerHTML = settings();
   else if (page === 'assistant') {
     view.innerHTML = assistantView(query, answers(query));
@@ -413,7 +429,8 @@ function taskRow(r) {
 function matchCard(m, compact = false) {
   const n = by('needs', m.needId),
     r = by('resources', m.resourceId);
-  return `<article class="match ${compact ? 'line' : 'box'}"><div class="row between"><b>${h(name(n.ownerId))} ${icon('ArrowRight', 14)} ${h(name(r.ownerId))}</b>${tag(m.restricted ? '需合规复核' : '待核实', m.restricted ? 'gold' : 'mint')}</div>
+  return `<article class="match ${compact ? 'line' : 'box'}"><div class="row between"><b>${h(m.scenario)} · ${h(m.matchType)}</b>${tag(m.restricted ? '需合规复核' : '待核实', m.restricted ? 'gold' : 'mint')}</div>
+ <div class="match-parties">${h(sideLabel(data, n))} ${icon('ArrowRight', 14)} ${h(sideLabel(data, r))}</div>
  <p>${h(display(n))} · ${h(display(r))}</p>
  ${compact ? '' : `<small>${h(m.reasons.join(' · '))}</small><p>${h(m.nextStep)}</p>`}
  <div class="row between"><span class="score">匹配分 ${h(m.score)} / 100</span>${btn('match', '查看依据', 'ChevronRight', 'link reverse', m.id)}</div></article>`;
@@ -471,12 +488,12 @@ function home() {
    go('needs'),
  )}</div>
  <div> ${section(
-   '推荐匹配',
-   matches
+   scenario ? scenario + ' · 候选匹配' : '推荐匹配',
+   matches.filter((m) => !scenario || m.scenario === scenario)
      .slice(0, 3)
      .map((m) => matchCard(m, true))
      .join('') || blank('暂无合适的匹配'),
-   go('matches', '查看 ' + matches.length + ' 条'),
+   scenario ? btn('scene-list', '查看本场景', 'ArrowUpRight', 'link reverse', scenario) : go('matches', '查看 ' + matches.length + ' 条'),
  )}</div></div>`;
 }
 
@@ -488,7 +505,7 @@ function item(t, r) {
   const partyRecord = ['companies', 'contacts'].includes(t);
   const subtitle = {
     contacts: [r.organization, r.title, r.regions?.join('、'), r.member && '会员' + (r.memberNo ? ' ' + r.memberNo : '')],
-    companies: [r.shortName, r.city || r.region, r.industry, r.mainBusiness],
+    companies: [r.shortName, r.city || r.region, r.industry, r.businessUnits?.join('、'), r.mainBusiness],
     affiliations: [
       r.contactId && name(r.contactId),
       r.organization || name(r.companyId),
@@ -500,6 +517,7 @@ function item(t, r) {
     inquiries: [r.kind, r.notes],
   }[t] || [
     r.ownerId && name(r.ownerId),
+    r.businessUnit, r.scenario, r.matchType,
     r.engagementId && name(r.engagementId),
     r.dealId && name(r.dealId),
     r.payer,
@@ -589,14 +607,16 @@ function directory() {
 }
 function opportunities() {
   const suggestions = matches.filter((m) =>
-    tab === 'regulated' ? m.restricted : tab === 'all' || !m.restricted,
+    (!scenario || m.scenario === scenario) && (!matchType || m.matchType === matchType) &&
+    (tab === 'regulated' ? m.restricted : tab === 'general' ? !m.restricted : true)
   );
   return (
+    (tab === 'ignored' ? '' : scenarioTabs(matches, scenario, true) + typeTabs(matchType)) +
     tabs(
       [
-        ['', '一般合作'],
+        ['', '全部'],
+        ['general', '一般合作'],
         ['regulated', '需合规复核'],
-        ['all', '全部'],
         ['ignored', '已忽略'],
       ],
       tab,
@@ -615,7 +635,8 @@ function opportunities() {
         )
       : suggestions.length
         ? `<div class="cards">${suggestions.map((m) => matchCard(m)).join('')}</div>`
-        : blank('暂无符合条件的匹配'))
+        : blank('暂无符合条件的匹配') +
+          (scenario && scenario !== '待确认' ? btn('scene-new', '新增需求', 'Plus', 'primary', scenario, 'needs') + btn('scene-new', '新增资源', 'Plus', 'light', scenario, 'resources') : ''))
   );
 }
 function finance() {
@@ -678,7 +699,24 @@ function answers(q) {
       .join('') || blank('未找到匹配记录，请尝试更具体的关键词')
   );
 }
+function unitDetails(id) {
+  const u = units.get(id);
+  if (!u) return toast('业务板块已变更，请刷新后重试');
+  const rows = (table) => section(labels[table], u[table].map((r) => item(table, r)).join('') ||
+    blank('还没有记录'), btn('unit-add', '添加', 'Plus', 'link', id, table));
+  const relevant = matches.filter((m) => u.needs.some((r) => r.id === m.needId) ||
+    u.resources.some((r) => r.id === m.resourceId));
+  const people = [...u.contacts].map((key) => by('contacts', key)).filter(Boolean);
+  modal(u.name, `<div class="unit-detail">
+    <div class="row wrap">${tag('业务板块', 'mint')}${detailBtn('companies', by('companies', u.companyId))}</div>
+    <div class="row wrap">${people.map((p) => detailBtn('contacts', p)).join('') || '<small>暂无明确关联本板块的联系人</small>'}
+      ${btn('unit-add', '关联任职', 'Plus', 'link', id, 'affiliations')}</div>
+    ${rows('needs')}${rows('resources')}
+    ${relevant.length ? '<h3>板块候选匹配</h3>' + relevant.map((m) => matchCard(m, true)).join('') : ''}
+  </div>`);
+}
 function details(t, id) {
+  if (t === 'units') return unitDetails(id);
   const r = by(t, id);
   if (!r) return toast('该记录不可用或已归档');
   const person = t === 'contacts',
@@ -694,16 +732,29 @@ function details(t, id) {
     .map((a) => by(person ? 'companies' : 'contacts', person ? a.companyId : a.contactId))
     .filter(Boolean);
   const title = r.name || r.alias || r.title || r.kind || titleFor(t);
-  const picked = matches.filter((m) =>
-    [m.needId, m.resourceId, by('needs', m.needId)?.ownerId, by('resources', m.resourceId)?.ownerId].includes(
-      id,
-    ),
-  );
+  const unitLinks = person || co ? [...units.values()].filter((u) =>
+    co ? u.companyId === id : u.contacts.has(id) || affiliations.some((a) =>
+      a.current === true && a.companyId === u.companyId && !a.businessUnit)) : [];
+  const relatedSignals = new Set();
+  if (person || co) {
+    for (const row of [...data.needs, ...data.resources]) {
+      const { company, unit } = signalContext(data, row);
+      if (row.ownerId === id || company?.id === id || (person && company && affiliations.some((a) =>
+        a.current === true && a.companyId === company.id && (!a.businessUnit || !unit || unit === a.businessUnit)))) relatedSignals.add(row);
+    }
+  }
+  const picked = matches.filter((m) => [m.needId, m.resourceId].includes(id) ||
+    relatedSignals.has(by('needs', m.needId)) || relatedSignals.has(by('resources', m.resourceId)));
   const body = `<div class="row wrap">${btn('edit', '编辑', 'Pencil', 'light', id, t)}${person || co ? btn('brief', '会前简报', 'Sparkles', 'primary', id, t) + btn('draft', '联系草稿', 'MessageCircle', 'light', id, t) : ''}${project ? btn('report', '项目简报', 'FileText', 'primary', id) : ''}${btn('archive', '归档', 'Archive', 'quiet', id, t)}</div>
  ${(person || co) && !r.noContact && r.cadence !== '暂停' ? `<div class="ai-entry">${btn('profile-ai', 'AI 会前准备', 'Sparkles', 'light', id, t)}<small>用相关档案生成会面建议</small></div>` : ''}
+ ${project && r.scenario ? `<div class="row wrap">${tag(r.scenario, 'mint')}${tag(r.matchType)}${h(r.outcome)}</div>` : ''}
  ${r.possibleDuplicateId ? `<p class="note">可能与 ${h(name(r.possibleDuplicateId))} 重复，核实前分开保留。</p>` : ''}
  ${t === 'introductions' ? `<p>${tag(canIntroduce(r, current()) ? '本次授权有效' : '请勿披露联系方式', canIntroduce(r, current()) ? 'mint' : 'gold')}</p>` : ''}
  ${(person || co) && !r.noContact && r.cadence !== '暂停' ? `<div class="ai-entry">${btn('circle-apply', '申请扩展匹配授权', 'Network', 'light', id, t)}<small>对方同意后查看其授权的二级人脉</small></div>` : ''}
+ ${person || co ? `<div class="unit-links"><h3>${person ? '关联机构的业务板块' : '业务板块'}</h3>
+   ${unitLinks.map((u) => detailBtn('units', u, person ? u.organization + ' · ' + u.name : u.name)).join('')}
+   ${co ? btn('edit', '管理板块', 'Layers', 'link', id, t) : unitLinks.length ? '' : quick('affiliations', '补充任职和板块', 'link', id)}
+ </div>` : ''}
  <dl>${info(t, r, name)}</dl>${r.cardNotes ? `<p>${h(r.cardNotes)}</p>` : ''}
  ${r.sourceText ? `<details><summary>查看私有原文</summary><p>${h(r.sourceText)}</p></details>` : ''}
  ${connected.length ? related(person ? 'companies' : 'contacts', connected, false) : ''}
@@ -764,25 +815,10 @@ function details(t, id) {
 function matchDetail(m) {
   const n = by('needs', m.needId),
     r = by('resources', m.resourceId);
-  const contacts = (id) => {
-    const ids = by('contacts', id)
-      ? [id]
-      : data.affiliations.filter((a) => a.current !== false && a.companyId === id).map((a) => a.contactId);
-    const people = [...new Set(ids)].map((person) => by('contacts', person)).filter(Boolean);
-    return (
-      people
-        .map((p) =>
-          detailBtn('contacts', p, display(p) + (p.noContact || p.cadence === '暂停' ? '（暂停联系）' : '')),
-        )
-        .join(' ') || '待确认'
-    );
-  };
   modal(
     '匹配依据',
     `<div class="row">${tag('匹配分 ' + m.score, 'mint')}${tag(m.restricted ? '需合规复核' : '未立项', 'gold')}</div>
- ${item('needs', n)}${item('resources', r)}
- <div class="row wrap">需求方联系人　${contacts(n.ownerId)}</div>
- <div class="row wrap">资源方联系人　${contacts(r.ownerId)}</div>
+ ${matchTrace(data, m, n, r)}
  <ul>${m.reasons.map((s) => `<li>${h(s)}</li>`).join('')}</ul>
  <h3>可评估的服务</h3><p>${h(m.service)}</p><h3>核实与跟进</h3><p>${h(m.nextStep)}</p>
  <div class="ai-entry">${btn('match-ai', 'AI 商机研判', 'Sparkles', 'light', m.id)}<small>用这组供需分析可行性和风险</small></div>
@@ -797,6 +833,8 @@ function report(id) {
   const notes = [
     display(r),
     name(r.ownerId) + ' · ' + r.stage,
+    r.scenario && '场景　' + r.scenario + ' · ' + r.matchType,
+    r.outcome && '验证目标　' + r.outcome,
     '下一步　' + (r.nextStep || '待安排'),
     '需求　' + name(r.needId),
     '资源　' + name(r.resourceId),
@@ -884,6 +922,7 @@ function editor(t, r = {}, extra = []) {
     },
     specs.length > 12,
   );
+  bindBusinessFields($('#edit'), t, data);
   if (t === 'contacts') {
     const group = panel.querySelector('[name=group]');
     group.onchange = () => {
@@ -1152,6 +1191,30 @@ async function action({ act, id, table: t }) {
   switch (act) {
     case 'go':
       return goto(id);
+    case 'scene':
+      scenario = id;
+      selectedMatch = matchType = tab = '';
+      return renderView();
+    case 'match-type':
+      matchType = id;
+      tab = '';
+      return renderView();
+    case 'scene-list':
+      return goto('matches', '', { scenario: id });
+    case 'scene-pair':
+      selectedMatch = id;
+      return renderView();
+    case 'map-match':
+      return goto('graph', '', m);
+    case 'scene-new':
+      return editor(t, { status: '待核实', scenario: id === '待确认' ? '' : id });
+    case 'unit-add': {
+      const u = units.get(id);
+      if (!u) return;
+      const record = t === 'affiliations' ? { companyId: u.companyId, current: true } :
+        { ownerId: u.companyId, status: '待核实', scenario: scenario === '待确认' ? '' : scenario };
+      return editor(t, { ...record, businessUnit: u.name });
+    }
     case 'tab':
       tab = id;
       return renderView();
@@ -1243,7 +1306,8 @@ async function action({ act, id, table: t }) {
         return editor('tasks', {
           ownerId: need.ownerId,
           title: '核实 · ' + need.name,
-          notes: display(by('resources', m.resourceId)) + '\n' + m.nextStep,
+          notes: [m.scenario + ' · ' + m.matchType, sideLabel(data, need) + ' → ' + sideLabel(data, by('resources', m.resourceId)),
+            display(by('resources', m.resourceId)), m.outcome, m.nextStep].join('\n'),
           status: '待办',
         });
       return editor(
@@ -1255,6 +1319,9 @@ async function action({ act, id, table: t }) {
           stage: stages[0],
           name: need.name,
           nextStep: m.nextStep,
+          scenario: m.scenario,
+          matchType: m.matchType,
+          outcome: m.outcome,
         },
         [link('matches', { id: m.id, needId: m.needId, resourceId: m.resourceId, status: '已立项' })],
       );

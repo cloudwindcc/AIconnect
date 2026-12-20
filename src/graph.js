@@ -2,7 +2,9 @@ import { Minus, Plus, Scan, createElement } from 'lucide';
 import { active, display, paths } from './domain/workspace.js';
 import { escapeHtml as h } from './security/html.js';
 import { icon } from './ui.js';
-import { network, edgeKey, short, kind, caption, initials } from './domain/network.js';
+import { reachable } from './domain/business.js';
+import { network, businessLayout, edgeKey, short, kind, caption, initials } from './domain/network.js';
+import { annotations } from './business-view.js';
 import './graph.css';
 
 const graphIcon = (glyph) => createElement(glyph, { width: 16, height: 16, 'aria-hidden': 'true' }).outerHTML;
@@ -52,9 +54,13 @@ function layout(nodes, edges, w, h) {
   return { assigned, font: Math.min(12, Math.max(10, 12 * unit)), dx };
 }
 
-export function mountGraph(element, raw, matches, onSelect) {
+export function mountGraph(element, raw, matches, onSelect, scene) {
   const data = active(raw);
-  const { nodes, edges } = network(data, matches);
+  if (scene.empty) {
+    element.innerHTML = `<div class="hub-map">${scene.tabs}${scene.empty}</div>`;
+    return;
+  }
+  const { nodes, edges, levels } = network(data, matches, scene.focus);
   for (const node of nodes.values()) {
     node.jobs = data.affiliations.filter((f) => f.contactId === node.id);
     const r = node.row;
@@ -62,6 +68,9 @@ export function mountGraph(element, raw, matches, onSelect) {
       display(r),
       r.shortName,
       r.alias,
+      r.businessUnits,
+      r.needs?.map?.((x) => x.name),
+      r.resources?.map?.((x) => x.name),
       r.organization,
       r.title,
       r.city,
@@ -77,23 +86,24 @@ export function mountGraph(element, raw, matches, onSelect) {
   }
   const all = [...nodes.values()];
   const initial = [...all].sort((a, b) => b.facts - a.facts || b.links.length - a.links.length)[0];
-  const options = all
+  const options = all.filter((n) => n.table !== 'units')
     .map((n) => '<option value="' + h(n.id) + '">' + h(display(n.row)) + '</option>')
     .join('');
   const routeData = {
-    contacts: data.contacts
-      .filter((c) => c.noContact || c.cadence === '暂停')
+    contacts: [...data.contacts, ...data.companies]
+      .filter((c) => !reachable(c))
       .map((c) => ({ ...c, noContact: true })),
     affiliations: [],
-    relationships: edges.filter((e) => e.facts.length).map((e) => ({ fromId: e.a, toId: e.b })),
+    relationships: edges.filter((e) => e.facts.length && nodes.get(e.a).table !== 'units' && nodes.get(e.b).table !== 'units').map((e) => ({ fromId: e.a, toId: e.b })),
   };
   element.innerHTML = `
     <div class="hub-map">
+      ${scene.tabs}${scene.summary}
       <div class="hg-toolbar">
-        <label class="hg-search">${icon('Search', 16)}<input type="search" aria-label="搜索节点" placeholder="搜索姓名、机构或行业" /></label>
+        <label class="hg-search">${icon('Search', 16)}<input type="search" aria-label="搜索节点" placeholder="搜索人脉、机构、板块或行业" /></label>
         <select class="hg-filter" aria-label="筛选节点">
           <option value="all">全部节点</option><option value="people">人脉与顾问</option>
-          <option value="expert">顾问</option><option value="company">公司</option>
+          <option value="expert">顾问</option><option value="company">企业与组织</option><option value="unit">业务板块</option>
           <option value="near">所选节点及其关系</option>
         </select>
         <label class="hg-switch"><input type="checkbox" checked>显示候选匹配</label>
@@ -101,7 +111,8 @@ export function mountGraph(element, raw, matches, onSelect) {
       <div class="hg-body">
         <section class="hg-main">
           <div class="hg-legend">
-            <span><i></i>联系人</span><span><i class="hg-lime"></i>顾问</span><span><i class="hg-business"></i>公司</span>
+            <span><i></i>联系人</span><span><i class="hg-lime"></i>顾问</span><span><i class="hg-business"></i>企业 / 组织</span>
+            <span><i class="hg-unit"></i>业务板块</span>
             <span><i class="hg-edge"></i>记录关系</span><span class="hg-proposed"><i class="hg-edge"></i>候选匹配</span>
           </div>
           <div class="hg-stage">
@@ -137,7 +148,7 @@ export function mountGraph(element, raw, matches, onSelect) {
   const start = find('.hg-start'),
     end = find('.hg-end');
   const detail = find('.hg-detail');
-  if (initial) start.value = initial.id;
+  if (initial && initial.table !== 'units') start.value = initial.id;
   let selected = initial?.id,
     routes = [],
     routeIndex = 0;
@@ -182,13 +193,15 @@ export function mountGraph(element, raw, matches, onSelect) {
         (filter.value === 'all' ||
           (filter.value === 'people' && n.table === 'contacts') ||
           (filter.value === 'expert' && n.row.advisor) ||
+          (filter.value === 'unit' && n.table === 'units') ||
           (filter.value === 'company' && n.table === 'companies') ||
           (filter.value === 'near' && neighbours.has(n.id))),
     );
     const ids = new Set(visible.map((n) => n.id));
     links = edges.filter((e) => ids.has(e.a) && ids.has(e.b) && (toggle.checked || e.facts.length));
     const positions = layout(visible, links, width, height);
-    assigned = positions.assigned;
+    const slots = scene.focus && visible.length === all.length && businessLayout(levels, width, height);
+    assigned = slots && all.every((n) => slots.has(n.id)) ? slots : positions.assigned;
     find('.hg-empty').hidden = !!visible.length;
     find('.hg-total').textContent = visible.length + ' 个节点 · ' + links.length + ' 条连接';
     find('.hg-proposed').hidden = !toggle.checked;
@@ -204,19 +217,20 @@ export function mountGraph(element, raw, matches, onSelect) {
       .map((n) => {
         const { x, y, r } = assigned.get(n.id);
         const company = n.table === 'companies';
-        const shape = company
+        const unit = n.table === 'units';
+        const shape = company || unit
           ? `<circle class="hg-company" r="${r}"></circle>
-             <g transform="translate(${-r * 0.65},${-r * 0.65})">${icon('Building2', r * 1.3)}</g>`
+             <g transform="translate(${-r * 0.65},${-r * 0.65})">${icon(unit ? 'Layers' : 'Building2', r * 1.3)}</g>`
           : `<circle r="${r}"></circle><text class="hg-initial" dy=".35em" font-size="${r * 0.82}">${h(initials(n))}</text>`;
-        return `<g class="hg-node ${company ? 'institution' : n.row.advisor ? 'advisor' : 'person'}" data-node="${h(n.id)}"
+        return `<g class="hg-node ${unit ? 'business-unit' : company ? 'institution' : n.row.advisor ? 'advisor' : 'person'}" data-node="${h(n.id)}"
         role="button" tabindex="0" aria-label="${h(display(n.row))}，${kind(n)}" transform="translate(${x},${y})">
-        <title>${h(display(n.row))}</title>
+        <title>${h(unit ? n.row.organization + ' · ' + display(n.row) : display(n.row))}</title>
         <circle class="hg-ring" r="${r + 5}"></circle>${shape}
         <text class="hg-label" y="${r + positions.font + 5}" font-size="${positions.font}">${h(short(caption(n), (positions.dx * 0.85) / positions.font))}</text>
       </g>`;
       })
       .join('');
-    svg.innerHTML = lineMarkup + vertices;
+    svg.innerHTML = lineMarkup + (slots ? annotations(links, assigned) : '') + vertices;
     zoom = 1;
     panX = panY = 0;
     camera();
@@ -261,8 +275,8 @@ export function mountGraph(element, raw, matches, onSelect) {
         const hint = toggle.checked
           ? e.suggestions
               .map(
-                ({ need, resource, restricted }) =>
-                  '<small>候选 · ' +
+                ({ need, resource, restricted, scenario, matchType }) =>
+                  '<small>候选 · ' + h(scenario) + ' · ' + h(matchType) + ' · ' +
                   h(need.name) +
                   ' ↔ ' +
                   h(resource.name) +
@@ -281,7 +295,7 @@ export function mountGraph(element, raw, matches, onSelect) {
           `<button type="button" data-job="${h(f.id)}"><span>${h(f.organization || f.title)}<small>${h([f.organization && f.title, f.current === false ? '曾任' : f.current ? '现任' : '任职时间待核实'].filter(Boolean).join(' · '))}</small></span>${icon('ChevronRight', 15)}</button>`,
       )
       .join('');
-    const subtitle = [kind(n), r.title, r.industry, r.city || r.region || r.regions?.join?.('、')]
+    const subtitle = [kind(n), n.table === 'units' && r.organization, r.title, r.industry, r.city || r.region || r.regions?.join?.('、')]
       .filter(Boolean)
       .join(' · ');
     detail.innerHTML = `
@@ -296,7 +310,7 @@ export function mountGraph(element, raw, matches, onSelect) {
 
   function showPaths() {
     const results = find('.hg-results');
-    let output = '仅查找四步以内的记录关系，实际引荐需双方同意。';
+    let output = '两人之间只查四步内的人际关系。引荐需双方同意。';
     if (start.value && end.value) {
       if (start.value === end.value) output = '请选择不同的起点和终点。';
       else if (!routes.length) output = '暂无可用路径。候选匹配和暂停联系的节点不参与引荐。';
@@ -312,7 +326,8 @@ export function mountGraph(element, raw, matches, onSelect) {
   }
   function choose(id) {
     if (!nodes.has(id)) return;
-    selected = start.value = id;
+    selected = id;
+    start.value = nodes.get(id).table === 'units' ? '' : id;
     end.value = '';
     routes = [];
     routeIndex = 0;
@@ -339,8 +354,13 @@ export function mountGraph(element, raw, matches, onSelect) {
     filter.value = 'all';
     selected = start.value;
     routeIndex = 0;
-    routes =
-      start.value && end.value && start.value !== end.value ? paths(routeData, start.value, end.value) : [];
+    const bothPeople = [start.value, end.value].every((id) => nodes.get(id)?.table === 'contacts');
+    const routeGraph = bothPeople ? {
+      ...routeData,
+      relationships: routeData.relationships.filter((r) =>
+        [r.fromId, r.toId].every((id) => nodes.get(id)?.table === 'contacts')),
+    } : routeData;
+    routes = start.value && end.value && start.value !== end.value ? paths(routeGraph, start.value, end.value) : [];
     draw();
     showPaths();
     showDetails();
@@ -412,6 +432,10 @@ export function mountGraph(element, raw, matches, onSelect) {
       point.x += dx / zoom;
       point.y += dy / zoom;
       p.target.setAttribute('transform', 'translate(' + point.x + ',' + point.y + ')');
+      if (scene.focus) {
+        svg.querySelectorAll('.link-note').forEach((label) => label.remove());
+        svg.querySelector('.hg-node')?.insertAdjacentHTML('beforebegin', annotations(links, assigned));
+      }
       const lines = svg.querySelectorAll('.hg-line');
       links.forEach((e, i) => {
         if (e.a === id || e.b === id) lines[i].setAttribute('d', pathLine(e));

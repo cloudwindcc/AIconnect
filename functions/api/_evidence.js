@@ -1,5 +1,7 @@
 import { active, display, today, review, labels } from '../../src/domain/workspace.js';
-import { search, suggestMatches } from '../../src/domain/assistant.js';
+import { availableForMatching, search, suggestMatches } from '../../src/domain/assistant.js';
+import { recordedRelation, signalContext, signalPeople } from '../../src/domain/business.js';
+import { scenarios, matchTypes } from '../../src/domain/business-fields.js';
 import { requiresReview } from '../../src/domain/review.js';
 import { InputError } from './_gate.js';
 
@@ -9,27 +11,27 @@ export const cleanText = (v, max = 160) =>
     .replace(/https?:\/\/[^\s，。]+/gi, '[网址]')
     .replace(/\b[a-f\d]{32,}\b/gi, '[密钥]')
     .replace(/(?:\+?\d[\s()-]*){10,}/g, '[号码]')
+    .replace(/\b[2-9]\d{3}[ -]?\d{4}\b/g, '[号码]')
+    .replace(/(?:微信号?|微訊號|we[- ]?chat|wxid)\s*[:：]\s*[a-z\d._-]+/gi, '[联系方式]')
     .replace(/[\u0000-\u001f]/g, ' ')
     .trim()
     .slice(0, max);
 
 const visible = (r) =>
   r &&
-  !r.noContact &&
-  r.cadence !== '暂停' &&
-  !r.blocked &&
-  !r.conflict &&
-  r.consent !== false &&
-  !/已关闭|完成|暂停|未成交|已结项|拒绝|撤回|撤销|失效|过期/.test(r.status || r.stage || '') &&
-  (!r.expires || r.expires >= today());
+  availableForMatching(r, today()) &&
+  !/已关闭|完成|暂停|未成交|已结项|拒绝|撤回|撤销|失效|过期/.test(r.status || r.stage || '');
+const signalFields = ['tags', 'regions', 'status', 'scenario', 'matchType', 'capitalRole', 'capitalStage'];
 const fields = {
   contacts: ['title', 'organization', 'regions', 'industries', 'capabilities'],
-  companies: ['region', 'city', 'industry', 'mainBusiness', 'stage'],
-  needs: ['tags', 'regions', 'status', 'stage', 'due', 'amount', 'currency'],
-  resources: ['tags', 'regions', 'status', 'availableFrom', 'expires'],
+  companies: ['region', 'city', 'industry', 'mainBusiness', 'businessUnits', 'stage'],
+  needs: [...signalFields, 'stage', 'due'],
+  resources: [...signalFields, 'availableFrom', 'expires'],
   tasks: ['due', 'promise', 'status'],
   deals: ['stage', 'nextStep'],
 };
+// display() falls back to a database ID for unnamed records. Never send this fallback.
+const labelFor = (r, max = 60) => cleanText(display({ ...r, id: '' }), max) || '未具名';
 function select(record, table) {
   const row = {};
   for (const key of fields[table]) {
@@ -51,19 +53,26 @@ function select(record, table) {
 export function evidenceFor(raw, request) {
   const { mode, question, id, table } = request;
   const data = active(raw);
-  const people = new Map([...data.contacts, ...data.companies].filter(visible).map((r) => [r.id, r]));
+  const directory = { contacts: data.contacts.filter(visible), companies: data.companies.filter(visible) };
+  const people = new Map([...directory.contacts, ...directory.companies].map((r) => [r.id, r]));
+  const contacts = new Set(directory.contacts.map((r) => r.id));
   const current = data.affiliations.filter(
-    (a) => a.current === true && people.has(a.contactId) && people.has(a.companyId),
+    (a) => a.current === true && visible(a) && contacts.has(a.contactId) && people.has(a.companyId),
   );
-  const recipients = (owner) =>
-    current
-      .filter((a) => a.companyId === owner)
-      .slice(0, 3)
-      .map((a) => display(people.get(a.contactId)));
+  const recorded = data.relationships.filter((edge) => visible(edge) && recordedRelation(edge));
+  directory.affiliations = current;
+  const contexts = new Map();
   const candidates = new Map();
   for (const key of Object.keys(fields)) {
     for (const r of data[key]) {
       if (!visible(r) || (r.ownerId && !people.has(r.ownerId))) continue;
+      if (key === 'needs' || key === 'resources') {
+        // Filtering a hidden appointment must not turn ambiguous ownership into a fact.
+        const full = signalContext(data, r);
+        const context = signalContext(directory, r);
+        if (full.invalid || context.invalid || full.company?.id !== context.company?.id) continue;
+        contexts.set(r, context);
+      }
       candidates.set(key + '/' + r.id, { record: r, table: key });
     }
   }
@@ -78,7 +87,7 @@ export function evidenceFor(raw, request) {
     const ref = 'E' + (sources.length + 1);
     const ownerId = ['contacts', 'companies'].includes(key) ? r.id : r.ownerId;
     const owner = people.get(ownerId);
-    const label = cleanText(display(r), 130);
+    const label = labelFor(r, 130);
     const restricted =
       key === 'needs'
         ? requiresReview(r)
@@ -92,9 +101,22 @@ export function evidenceFor(raw, request) {
               )
             : requiresReview(null, null, { name: label });
     const fact = { ref, 类型: labels[key], 事项: label, ...select(r, key) };
-    if (owner && owner !== r) fact.归属 = cleanText(display(owner), 60);
-    const contacts = recipients(ownerId);
-    if (contacts.length) fact.当前联系人 = cleanText(contacts.join('、'), 100);
+    if (owner && owner !== r) fact.归属 = labelFor(owner);
+    const context = contexts.get(r);
+    if (context) {
+      fact.关联机构 = context.company ? labelFor(context.company) : '待确认';
+      fact.业务板块 = cleanText(context.unit, 70) || '待确认';
+    }
+    if (key === 'contacts') {
+      fact.现任机构 = current.filter((a) => a.contactId === r.id).slice(0, 3).map((job) => ({
+        机构: labelFor(people.get(job.companyId)),
+        板块: cleanText(job.businessUnit, 70) || '待确认',
+      }));
+    }
+    const recipients = signalPeople(directory, context ? r : { ownerId }).slice(0, 3).map((p) => p.id);
+    if (context) contexts.set(r, { ...context, recipients });
+    if (recipients.length && !contacts.has(ownerId))
+      fact.机构联系人 = recipients.map((id) => labelFor(people.get(id)));
     if (restricted) fact.限制 = '仅限合规复核';
     facts.push(fact);
     sources.push({ ref, table: key, id: r.id, ownerId, label, restricted });
@@ -106,14 +128,34 @@ export function evidenceFor(raw, request) {
   const addPair = (m) => {
     const need = data.needs.find((r) => r.id === m.needId),
       resource = data.resources.find((r) => r.id === m.resourceId);
-    if (!need || !resource) return;
+    if (!contexts.has(need) || !contexts.has(resource)) return;
     const a = add('needs', need),
       b = add('resources', resource);
-    if (a && b) pairings.push({ 需求: a, 资源: b, 状态: m.restricted ? '仅限合规复核' : '候选，未确认合作' });
+    if (!a || !b) return;
+    // Only connect the selected parties' visible people. Never send the graph,
+    // intermediaries, relationship notes, or inferred introduction paths.
+    const left = contexts.get(need).recipients;
+    const right = contexts.get(resource).recipients;
+    const direct = recorded.filter(({ fromId, toId }) =>
+      fromId !== toId && ((left.includes(fromId) && right.includes(toId)) ||
+        (left.includes(toId) && right.includes(fromId))),
+    ).slice(0, 3).map((edge) => [labelFor(people.get(edge.fromId)), labelFor(people.get(edge.toId))]);
+    if (m.restricted) {
+      for (const ref of [a, b]) {
+        sources.find((s) => s.ref === ref).restricted = true;
+        facts.find((f) => f.ref === ref).限制 = '仅限合规复核';
+      }
+    }
+    pairings.push({
+      需求: a, 资源: b, 场景: m.scenario, 匹配类型: m.matchType,
+      验证目标: cleanText(m.outcome), 已记录的直接人际关系: direct,
+      状态: m.restricted ? '候选，仅限合规复核' : '候选，未确认合作',
+    });
   };
+  const relatedTo = (r, ids) => ids.has(r.ownerId) || ids.has(contexts.get(r)?.company?.id);
   const related = (ids) => {
     for (const k of ['tasks', 'needs', 'resources', 'deals']) {
-      for (const r of data[k].filter((x) => ids.has(x.ownerId))) add(k, r);
+      for (const r of data[k].filter((x) => relatedTo(x, ids))) add(k, r);
     }
   };
   if (mode === 'match') {
@@ -125,24 +167,16 @@ export function evidenceFor(raw, request) {
     if (!target) throw new InputError('该档案已暂停联系或不可用于分析。', 422);
     add(table, target.record);
     const ids = new Set([id]);
-    for (const a of current)
-      if (a.companyId === id || a.contactId === id) {
-        ids.add(a.companyId);
-        ids.add(a.contactId);
-      }
-    related(ids);
-    for (const pid of ids)
-      add(
-        people.get(pid) && data.contacts.includes(people.get(pid)) ? 'contacts' : 'companies',
-        people.get(pid),
-      );
+    for (const a of current) if (a.contactId === id) ids.add(a.companyId);
     const owned = new Set(
-      [...data.needs, ...data.resources].filter((x) => ids.has(x.ownerId)).map((r) => r.id),
+      [...contexts.keys()].filter((x) => relatedTo(x, ids)).map((r) => r.id),
     );
     pairs
       .filter((m) => owned.has(m.needId) || owned.has(m.resourceId))
       .slice(0, 4)
       .forEach(addPair);
+    for (const pid of ids) add(contacts.has(pid) ? 'contacts' : 'companies', people.get(pid));
+    related(ids);
   } else if (mode === 'priority') {
     const pending = data.tasks
       .filter(visible)
@@ -174,10 +208,20 @@ export function evidenceFor(raw, request) {
     const tokens = [...new Intl.Segmenter('zh', { granularity: 'word' }).segment(question.toLowerCase())]
       .filter((t) => t.isWordLike && t.segment.length >= 2 && !ignored.test(t.segment))
       .map((t) => t.segment);
+    const scenes = scenarios.filter((s) => question.includes(s));
+    const types = matchTypes.filter((s) => question.includes(s));
+    const unitQuery = [...scenes, ...types].reduce((s, key) => s.replaceAll(key, ''), question).toLowerCase();
+    const units = [...contexts].filter(([, c]) => c.unit.length >= 2 && unitQuery.includes(c.unit.toLowerCase()));
+    const unitSignals = new Set(units.map(([r]) => r.id));
+    const focused = scenes.length || types.length || unitSignals.size;
+    const fitsScene = (m) =>
+      (!scenes.length || scenes.includes(m.scenario)) &&
+      (!types.length || types.includes(m.matchType));
     const ranked = [...candidates.values()]
       .map((x) => {
         const name = display(x.record).toLowerCase();
-        const haystack = (name + ' ' + Object.values(select(x.record, x.table)).join(' ')).toLowerCase();
+        const haystack = [name, contexts.get(x.record)?.unit, ...Object.values(select(x.record, x.table))]
+          .join(' ').toLowerCase();
         const exact = [name, x.record.alias, x.record.shortName].some(
           (v) => typeof v === 'string' && v.length >= 2 && question.toLowerCase().includes(v.toLowerCase()),
         );
@@ -186,9 +230,10 @@ export function evidenceFor(raw, request) {
       })
       .filter((r) => r.weight)
       .sort((a, b) => b.weight - a.weight);
-    if (!ranked.length) ranked.push(...hits);
+    if (!ranked.length && !focused) ranked.push(...hits);
     const owners = new Set();
-    for (const { table: key, record: r, exact } of ranked.slice(0, 10)) {
+    const relevant = focused ? ranked.filter((x) => x.exact) : ranked;
+    for (const { table: key, record: r, exact } of relevant.slice(0, 10)) {
       add(key, r);
       if (exact && people.has(r.id)) {
         owners.add(r.id);
@@ -196,18 +241,26 @@ export function evidenceFor(raw, request) {
       }
     }
     const associated = new Set(
-      [...data.needs, ...data.resources].filter((x) => owners.has(x.ownerId)).map((r) => r.id),
+      [...contexts.keys()].filter((x) => relatedTo(x, owners)).map((r) => r.id),
     );
     const links = pairs.filter(
-      (m) =>
-        seen.has('needs/' + m.needId) ||
-        seen.has('resources/' + m.resourceId) ||
-        associated.has(m.needId) ||
-        associated.has(m.resourceId),
+      (m) => fitsScene(m) && (!unitSignals.size || unitSignals.has(m.needId) || unitSignals.has(m.resourceId)) &&
+        ((focused && !relevant.length) ||
+          seen.has('needs/' + m.needId) ||
+          seen.has('resources/' + m.resourceId) ||
+          associated.has(m.needId) ||
+          associated.has(m.resourceId)),
     );
     links.slice(0, 5).forEach(addPair);
-    related(owners);
-    if (!facts.length && /商机|机会|优先|变现|经营|回款|复盘|最值得|今天|本周|下一步/.test(question))
+    if (!focused) related(owners);
+    if (!links.length && focused) {
+      for (const [row] of unitSignals.size ? units : contexts) {
+        if (fitsScene(row) && (!relevant.length || relatedTo(row, owners)))
+          add(data.needs.includes(row) ? 'needs' : 'resources', row);
+        if (facts.length >= 10) break;
+      }
+    }
+    if (!focused && !facts.length && /商机|机会|优先|变现|经营|回款|复盘|最值得|今天|本周|下一步/.test(question))
       return evidenceFor(data, { mode: 'priority' });
   }
   return {

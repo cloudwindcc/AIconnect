@@ -1,4 +1,5 @@
 import { active, labels, split, uid } from './workspace.js';
+import { businessValidator } from './business-fields.js';
 
 // XLSX is an editable view of the directory. JSON also preserves historical
 // records, private source notes, cash movements and the remaining tables.
@@ -45,6 +46,7 @@ const company = [
   ['联系人', '_contacts', 22],
   ['别名', 'alias', 18],
   ['备注', 'notes', 44],
+  ['业务板块', 'businessUnits', 36, 'list'],
 ];
 const affiliation = [
   ['联系人', '_contact', 21],
@@ -55,6 +57,7 @@ const affiliation = [
   ['公司ID', 'companyId', 22],
   ['任职ID', 'id', 22],
   ['备注', 'notes', 34],
+  ['业务板块', 'businessUnit', 24],
 ];
 const signal = [
   ['名称', 'name', 32],
@@ -71,6 +74,12 @@ const signal = [
   ['记录ID', 'id', 22],
   ['备注', 'notes', 44],
   ['暂停调用', 'blocked', 14, 'yesno'],
+  ['公司ID', 'companyId', 22],
+  ['业务板块', 'businessUnit', 24],
+  ['业务场景', 'scenario', 16],
+  ['匹配类型', 'matchType', 16],
+  ['资金角色', 'capitalRole', 16],
+  ['融资阶段', 'capitalStage', 16],
 ];
 const sheets = [
   ['会员', 'contacts', contact],
@@ -78,8 +87,13 @@ const sheets = [
   ['公司', 'companies', company],
   ['其他人脉', 'contacts', contact],
   ['任职', 'affiliations', affiliation],
-  ['需求', 'needs', signal],
-  ['资源', 'resources', signal],
+  ['需求', 'needs', [...signal, ['必须覆盖目标地区', 'strictRegion', 21, 'yesno']]],
+  ['资源', 'resources', [
+    ...signal,
+    ['可用起始日期', 'availableFrom', 16],
+    ['服务报价', 'fee', 20, 'number'],
+    ['需合规复核', 'restricted', 16, 'yesno'],
+  ]],
 ];
 const norm = (value) =>
   String(value ?? '')
@@ -121,7 +135,7 @@ export async function workbook(data) {
     (x) => available.has(x.contactId) && (!x.companyId || available.has(x.companyId)),
   );
   for (const key of ['needs', 'resources'])
-    visible[key] = visible[key].filter((x) => available.has(x.ownerId));
+    visible[key] = visible[key].filter((x) => available.has(x.ownerId) && (!x.companyId || available.has(x.companyId)));
   const project = projections(visible);
   for (const [title, table, fields] of sheets) {
     const sheet = book.addWorksheet(title, { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
@@ -222,6 +236,11 @@ function decodeSheet(sheet, fields, warnings) {
       '国家/地区': 'region',
       国家或地区: 'region',
       联系人姓名: fields === contact ? 'name' : '_contacts',
+      板块: fields === company ? 'businessUnits' : 'businessUnit',
+      场景: 'scenario', 匹配方式: 'matchType', 资本阶段: 'capitalStage',
+      企业ID: fields === company ? 'id' : 'companyId',
+      组织ID: fields === company ? 'id' : 'companyId',
+      ...(fields === company ? { 企业名称: 'name', 组织名称: 'name', 企业或组织名称: 'name' } : {}),
       ...(fields === contact ? {
         会员姓名: 'name', 会员号: 'memberNo', 会员ID: 'memberNo', 职务: 'title',
         所在单位: 'organization', 单位: 'organization', 公司名称: 'organization', 公司: 'organization',
@@ -347,6 +366,7 @@ function checkLinks({ table, record }, index) {
 function preview(current) {
   const tables = Object.keys(labels);
   const index = Object.fromEntries(tables.map((k) => [k, new Map((current[k] || []).map((x) => [x.id, x]))]));
+  const previousSignals = { needs: new Map(index.needs), resources: new Map(index.resources) };
   const seen = new Set(),
     changes = [],
     warnings = [];
@@ -386,7 +406,13 @@ function preview(current) {
     put,
     finish() {
       if (changes.length > 10000) throw Error('每批最多 10000 条变更');
-      for (const change of changes) checkLinks(change, index);
+      const validateBusiness = businessValidator(index);
+      for (const change of changes) {
+        checkLinks(change, index);
+        const { table, record } = change;
+        const error = validateBusiness(table, record, previousSignals[table]?.get(record.id));
+        if (error) throw Error(labels[table] + ' ' + record.id + ' ' + error);
+      }
       return { changes, warnings, added, updated };
     },
   };
@@ -407,10 +433,14 @@ function resolve(table, row, rows) {
       return (
         x.contactId === row.contactId &&
         (row.companyId ? x.companyId === row.companyId : same(row.organization, x.organization)) &&
-        same(x.title, row.title)
+        same(x.title, row.title) &&
+        (!row.businessUnit || same(x.businessUnit, row.businessUnit))
       );
     if (table === 'needs' || table === 'resources')
-      return x.ownerId === row.ownerId && same(x.name, row.name);
+      return x.ownerId === row.ownerId && same(x.name, row.name) &&
+        (!row.companyId || row.companyId === x.companyId) &&
+        ['businessUnit', 'scenario', 'matchType', 'capitalRole', 'capitalStage']
+          .every((key) => !row[key] || same(x[key], row[key]));
     if (table === 'contacts' && row.memberNo && x.memberNo) return false;
     return same(x.name, row.name);
   };
@@ -439,7 +469,8 @@ async function xlsxRows(buffer, plan) {
         title + '库',
         ...(title === '顾问' ? ['advisors']
           : title === '其他人脉' ? ['联系人', '人脉', 'contacts']
-          : title === '会员' ? ['会员名册', '会员名单', '会员表', 'members'] : [table]),
+          : title === '会员' ? ['会员名册', '会员名单', '会员表', 'members']
+          : title === '公司' ? ['企业', '组织', '企业或组织', '企业与组织', table] : [table]),
       ].includes(s.name),
     );
     if (!sheet) continue;

@@ -1,4 +1,6 @@
 import { circleCards, circleMatches } from './domain/circle.js';
+import { signalContext } from './domain/business.js';
+import { scenarios } from './domain/business-fields.js';
 import { display } from './domain/workspace.js';
 import { escapeHtml as h } from './security/html.js';
 import { avatar, blank, btn, icon, section, tag } from './ui.js';
@@ -73,12 +75,13 @@ function directory(root, state, data, matching) {
     if (match) {
       const local = data[match.localTable].find((x) => x.id === match.localId);
       const need = match.localTable === 'needs';
+      const { unit } = signalContext(data, local);
       content = `<div class="circle-summary">
         <small>${need ? '我的需求' : '我的资源'} · ${h(people.get(local?.ownerId) || '本空间')}</small>
-        <strong>${h(display(local))}</strong>
+        <strong>${unit ? h(unit) + ' · ' : ''}${h(display(local))}</strong>
         <small>${need ? '对方资源' : '对方需求'} · ${h(card.name)}</small>
         <strong>${h(match.remoteName)}</strong>
-        <div class="row wrap">${tag('匹配分 ' + match.score, 'mint')}${match.restricted ? tag('需合规复核', 'gold') : ''}</div>
+        <div class="row wrap">${tag(match.scenario, 'mint')}${tag(match.matchType)}${tag('匹配分 ' + match.score, 'mint')}${match.restricted ? tag('需合规复核', 'gold') : ''}</div>
         <span>${h(summarize(match.reasons))}</span>
         <details><summary>查看授权摘要</summary>${summary(card)}</details>
       </div>`;
@@ -87,7 +90,7 @@ function directory(root, state, data, matching) {
     const action = intro
       ? button('tab', progress[intro.status], 'ChevronRight', 'link reverse', 'introductions')
       : button('introduce', '请求引荐', 'Handshake', 'light', card.id);
-    return `<article class="box circle-card" data-source="${h(grant.id)}" data-kind="${h(match?.localTable || card.kind)}">
+    return `<article class="box circle-card" data-scene="${h(match?.scenario)}" data-source="${h(grant.id)}" data-kind="${h(match?.localTable || card.kind)}">
       <div class="circle-heading">${avatar(card.name, card.kind === 'companies')}${content}</div>
       <footer class="between wrap"><span>经 ${h(source(grant))} 授权<br><small>至 ${date(grant.expiresAt)}</small></span>
       ${action}</footer></article>`;
@@ -99,6 +102,7 @@ function directory(root, state, data, matching) {
     <label>${icon('Search')}<input type="search" id="circle-search" aria-label="搜索授权摘要"
       placeholder="搜索姓名、机构、行业或供需" autocomplete="off"></label>
     <select aria-label="授权来源">${option('', '全部来源')}${sources.map((id) => option(id, source(grants.get(id)))).join('')}</select>
+    ${matching ? `<select aria-label="筛选业务场景">${option('', '全部场景')}${[...scenarios, '待确认'].map((name) => option(name, name)).join('')}</select>` : ''}
     <select aria-label="筛选类型">${option('', matching ? '双向匹配' : '全部类型')}${choices.map(([id, title]) => option(id, title)).join('')}</select>
     </div>` : '';
   const empty = !state.cards.length
@@ -111,7 +115,9 @@ function directory(root, state, data, matching) {
       : state.cards.map((c) => result(c)).join('')}</div>${blank(empty)}`;
   if (!search) return;
   const filters = root.querySelector('.circle-filters');
-  const [from, kind] = filters.querySelectorAll('select');
+  const from = filters.querySelector('select');
+  const kind = filters.querySelector('[aria-label="筛选类型"]');
+  const scene = filters.querySelector('[aria-label="筛选业务场景"]');
   const query = filters.querySelector('input');
   const rows = Array.from(root.querySelectorAll('.circle-card'), (el) => [el, norm(el.textContent)]);
   function update() {
@@ -119,7 +125,7 @@ function directory(root, state, data, matching) {
     let count = 0;
     for (const [el, text] of rows) {
       el.hidden = !!((from.value && el.dataset.source !== from.value) ||
-        (kind.value && el.dataset.kind !== kind.value) || !text.includes(q));
+        (kind.value && el.dataset.kind !== kind.value) || (scene?.value && el.dataset.scene !== scene.value) || !text.includes(q));
       if (!el.hidden) count++;
     }
     root.querySelector('.blank').hidden = count > 0;

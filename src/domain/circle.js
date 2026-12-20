@@ -1,4 +1,5 @@
 import { availableForMatching, suggestMatches } from './assistant.js';
+import { signalContext } from './business.js';
 import { requiresReview } from './review.js';
 import { today } from './workspace.js';
 
@@ -59,7 +60,8 @@ function signal(row, date) {
     name,
     tags,
     regions: list(row.regions),
-    restricted: !!row.restricted || requiresReview({ name: row.name, tags: row.tags }),
+    restricted: requiresReview({ name: row.name, tags: row.tags, restricted: row.restricted,
+      scenario: row.scenario, matchType: row.matchType, capitalRole: row.capitalRole, capitalStage: row.capitalStage }),
   };
 }
 
@@ -118,7 +120,9 @@ export function circleMatches(localData, cards) {
   for (const table of ['needs', 'resources']) {
     for (const row of rows(localData[table])) {
       if (!validId(row?.id) || !validId(row.ownerId) || !available(row, date)) continue;
-      local[table].push({ ...row, ownerId: 'local:' + row.ownerId });
+      const { company, unit, invalid } = signalContext(localData, row);
+      if (invalid || (company && !available(company, date))) continue;
+      local[table].push({ ...row, businessUnit: unit, ownerId: 'local:' + row.ownerId });
     }
   }
   for (const card of rows(cards)) {
@@ -155,6 +159,7 @@ export function circleMatches(localData, cards) {
       if (!results.has(key)) results.set(key, {
         cardId: item.cardId, localId, localTable, remoteName: item.name,
         score: match.score, reasons: match.reasons, restricted: match.restricted,
+        scenario: match.scenario, matchType: match.matchType,
       });
     }
   }

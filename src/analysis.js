@@ -5,8 +5,9 @@ import { labels } from './domain/workspace.js';
 export function assistantView(query, results) {
   const questions = [
     '今天最值得推进哪三件事？',
-    '谁有海外营销资源，如何验证？',
-    '半导体行业有哪些合作机会？',
+    '哪些板块有销售增长机会？',
+    '哪些成本节约机会值得比价？',
+    '融资投资线索需要复核什么？',
   ];
   return `<section class="box ask">
   <div class="row wrap"><span class="ai-symbol">${icon('Sparkles', 22)}</span><h3>生成式业务分析</h3></div>
