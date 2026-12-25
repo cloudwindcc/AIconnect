@@ -148,6 +148,14 @@ test('public inquiry stays private, explicit lock, empty workspace, quick captur
   site,
   page,
 }, info) => {
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('從相識，到成事。');
+  await expect(page.getByText('Where Connections Become Opportunities.', { exact: true })).toBeVisible();
+  const story = page.getByRole('region', { name: '品牌释义' });
+  await expect(story.locator('p')).toHaveText([
+    '人際的際，機會的會。',
+    '世界上从来不缺资源，也不缺需求。',
+    '有时候，只缺一个值得信赖的连接者。',
+  ]);
   await fits(page);
   await page.screenshot({ path: info.outputPath('public.png'), fullPage: true });
   await page.locator('[data-id=提交需求]').click();

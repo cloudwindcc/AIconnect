@@ -221,7 +221,7 @@ label {
 .landing {
   max-width: 1300px;
   margin: auto;
-  padding: 0 5vw 20px;
+  padding: 0 min(5vw, 72px) 20px;
 }
 .landing header {
   height: 96px;
@@ -241,8 +241,8 @@ label {
 }
 .constellation {
   position: absolute;
-  right: -3%;
-  width: 55%;
+  right: -5%;
+  width: 53%;
   top: 50%;
   transform: translateY(-50%);
   pointer-events: none;
@@ -250,12 +250,13 @@ label {
 .intro > div {
   position: relative;
   z-index: 1;
+  max-width: 52%;
 }
 .intro h1 {
-  font-size: clamp(36px, 4.2vw, 64px);
+  font-size: clamp(36px, 4.4vw, 64px);
   margin-top: 24px;
   font-weight: 600;
-  letter-spacing: -2px;
+  letter-spacing: -0.02em;
 }
 .kicker {
   font-size: 12px;
@@ -270,10 +271,48 @@ label {
 .intro p {
   color: #d1e0d4;
   font-size: 16px;
-  margin: 19px 0 32px;
+  margin: 26px 0 32px;
+  text-wrap: balance;
+}
+.intro .tagline {
+  margin: 8px 0 0;
+  color: #f4e5be;
+  font: italic clamp(18px, 1.65vw, 24px)/1.4 Georgia, 'Times New Roman', serif;
 }
 .intro button {
   padding: 13px 20px;
+}
+.brand-story {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 24px;
+  padding: clamp(36px, 3.5vw, 52px) clamp(38px, 6vw, 90px);
+  border-bottom: 1px solid var(--border);
+}
+.brand-story h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #506758;
+  font-size: 13px;
+  letter-spacing: 0.16em;
+}
+.brand-story h2::before {
+  content: '';
+  width: 30px;
+  height: 2px;
+  background: #bd8a36;
+}
+.brand-story p {
+  margin: 0;
+  font-size: clamp(15px, 1.2vw, 18px);
+  line-height: 2;
+}
+.brand-story h2 + p {
+  margin-top: 10px;
+  color: #103f39;
+  font: 600 clamp(24px, 2.4vw, 36px)/1.4 'Songti TC', 'Noto Serif TC', serif;
 }
 .public-grid {
   display: grid;
@@ -296,6 +335,7 @@ label {
 }
 .public-grid p {
   margin: 0;
+  text-wrap: balance;
 }
 .landing footer {
   font-size: 12px;
@@ -1115,23 +1155,35 @@ summary {
   .intro {
     padding: 36px 24px 150px;
   }
+  .intro > div {
+    max-width: 100%;
+  }
   .intro .constellation {
-    width: 90%;
-    top: auto;
-    bottom: -65px;
-    right: -5%;
+    width: min(90%, 360px);
+    top: calc(100% - 150px);
     transform: none;
     opacity: 1;
   }
   .intro h1 {
-    font-size: clamp(28px, 7.5vw, 40px);
+    font-size: clamp(28px, 9.3vw, 44px);
   }
   .intro p {
     font-size: 14px;
   }
+  .intro .tagline {
+    font-size: clamp(16px, 4.3vw, 20px);
+  }
   .intro button {
     padding: 11px;
     font-size: 13px;
+  }
+  .brand-story {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    padding: 32px clamp(12px, 5vw, 24px);
+  }
+  .brand-story h2 + p {
+    font-size: clamp(24px, 7vw, 32px);
   }
   .public-grid {
     grid-template-columns: 1fr;
@@ -1203,9 +1255,6 @@ summary {
   }
   .tag {
     max-width: 72px;
-  }
-  .landing .intro .constellation {
-    bottom: -30px;
   }
 }
 

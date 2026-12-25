@@ -141,8 +141,22 @@ export const starMap = () => {
 };
 export function landing() {
   return `<div class="landing"><header>${logo}${btn('login', '登录个人空间', 'LockKeyhole', 'light')}</header>
- <main><div class="intro"><div><div class="kicker">3HK　 /　 BUSINESS NETWORK</div><h1>跨境合作，<br>从一次好引荐开始。</h1><p>梳理拓展需求，核实当地渠道，安排双方认可的商务会谈。</p>
+ <main><div class="intro"><div>
+ <div class="kicker" lang="en">3HK　 /　 BUSINESS NETWORK</div>
+ <h1 lang="zh-Hant">從相識，到成事。</h1>
+ <p class="tagline" lang="en">Where Connections Become Opportunities.</p>
+ <p>梳理拓展需求，核实当地渠道，安排双方认可的商务会谈。</p>
  <div class="row">${btn('inquiry', '提交需求', 'ArrowUpRight', 'lime', '提交需求')}${btn('inquiry', '提供资源', 'Layers', 'ghost', '提供资源')}</div></div>${starMap()}</div>
+ <section class="brand-story" aria-labelledby="brand-title">
+   <div>
+     <h2 id="brand-title">品牌释义</h2>
+     <p lang="zh-Hant">人際的際，機會的會。</p>
+   </div>
+   <div>
+     <p>世界上从来不缺资源，也不缺需求。</p>
+     <p>有时候，只缺一个值得信赖的连接者。</p>
+   </div>
+ </section>
  <div class="public-grid">${[
    ['Globe2', '市场与渠道', '明确目标市场，筛选符合业务条件的经销商与渠道伙伴。'],
    ['Handshake', '商务引荐', '先匿名沟通合作意向，双方授权后再交换联络信息。'],
